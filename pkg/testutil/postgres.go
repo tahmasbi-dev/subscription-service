@@ -29,6 +29,9 @@ func SetupPostgres(t *testing.T) (*pgxpool.Pool, func()) {
 		postgres.WithDatabase("quanta_test"),
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("postgres"),
+		testcontainers.WithEnv(map[string]string{
+			"TZ": "UTC", // <-- Add this
+		}),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).

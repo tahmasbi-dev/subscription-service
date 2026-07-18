@@ -13,28 +13,28 @@ import (
 type Querier interface {
 	CreateOutboxMessage(ctx context.Context, arg CreateOutboxMessageParams) (int64, error)
 	CreatePlan(ctx context.Context, arg CreatePlanParams) (Plan, error)
-	CreateSubscription(ctx context.Context, arg CreateSubscriptionParams) (CreateSubscriptionRow, error)
 	DeletePublishedOutboxMessages(ctx context.Context, publishedAt pgtype.Timestamptz) error
 	ExistsPlanByTitle(ctx context.Context, title string) (bool, error)
-	GetActiveSubscriptionByUserID(ctx context.Context, userID string) (GetActiveSubscriptionByUserIDRow, error)
-	GetLatestSubscriptionByUserID(ctx context.Context, userID string) (GetLatestSubscriptionByUserIDRow, error)
+	GetActiveSubscriptionByUserID(ctx context.Context, userID string) (Subscription, error)
+	GetLatestSubscriptionByUserID(ctx context.Context, userID string) (Subscription, error)
 	GetPlanByID(ctx context.Context, id int64) (Plan, error)
 	GetPlanByTitle(ctx context.Context, title string) (Plan, error)
-	GetSubscriptionByID(ctx context.Context, id int64) (GetSubscriptionByIDRow, error)
+	GetSubscriptionByID(ctx context.Context, id pgtype.UUID) (Subscription, error)
 	IncrementOutboxRetryCount(ctx context.Context, id int64) error
 	ListAllPlans(ctx context.Context) ([]Plan, error)
 	ListAllPlansIncludingDeleted(ctx context.Context) ([]Plan, error)
-	ListAutoRenewDue(ctx context.Context) ([]ListAutoRenewDueRow, error)
-	ListExpiringInDays(ctx context.Context, dollar_1 interface{}) ([]ListExpiringInDaysRow, error)
+	ListAutoRenewDue(ctx context.Context) ([]Subscription, error)
+	ListExpiringInDays(ctx context.Context, dollar_1 int32) ([]Subscription, error)
 	ListPendingOutboxMessages(ctx context.Context, limit int32) ([]ListPendingOutboxMessagesRow, error)
 	ListPlansByRoles(ctx context.Context, dollar_1 []string) ([]Plan, error)
-	ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg ListSubscriptionsByStatusAndEndDateParams) ([]ListSubscriptionsByStatusAndEndDateRow, error)
+	ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg ListSubscriptionsByStatusAndEndDateParams) ([]Subscription, error)
 	LockOutboxMessages(ctx context.Context, arg LockOutboxMessagesParams) ([]LockOutboxMessagesRow, error)
 	MarkOutboxMessagePublished(ctx context.Context, arg MarkOutboxMessagePublishedParams) error
 	RestorePlan(ctx context.Context, id int64) (int64, error)
 	SoftDeletePlan(ctx context.Context, arg SoftDeletePlanParams) error
+	SoftDeleteSubscription(ctx context.Context, arg SoftDeleteSubscriptionParams) (int64, error)
 	UnlockStaleOutboxMessages(ctx context.Context, lockedAt pgtype.Timestamptz) error
-	UpdateSubscription(ctx context.Context, arg UpdateSubscriptionParams) error
+	UpsertSubscription(ctx context.Context, arg UpsertSubscriptionParams) (Subscription, error)
 }
 
 var _ Querier = (*Queries)(nil)

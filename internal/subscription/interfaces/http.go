@@ -1,14 +1,18 @@
 package interfaces
 
 import (
+	"log/slog"
 	"subscription-service/internal/subscription/application"
+	"subscription-service/internal/subscription/domain"
+	"subscription-service/pkg/httpx"
+	"subscription-service/pkg/logger"
 
 	"github.com/gofiber/fiber/v3"
 )
 
 // HTTPHandler handles HTTP requests for Subscription operations.
 type HTTPHandler struct {
-	//listPlansHandler       *application.ListPlansHandler
+	listPlansHandler *application.ListPlansHandler
 	//getStatusHandler       *application.GetSubscriptionStatusHandler
 	//purchaseHandler        *application.PurchaseSubscriptionHandler
 	renewHandler           *application.RenewSubscriptionHandler
@@ -18,15 +22,15 @@ type HTTPHandler struct {
 
 // NewHTTPHandler creates a new Subscription HTTP handler.
 func NewHTTPHandler(
-// listPlansHandler *application.ListPlansHandler,
-// getStatusHandler *application.GetSubscriptionStatusHandler,
-// purchaseHandler *application.PurchaseSubscriptionHandler,
-// renewHandler *application.RenewSubscriptionHandler,
-// cancelAutoRenewHandler *application.CancelAutoRenewHandler,
-// enableAutoRenewHandler *application.EnableAutoRenewHandler,
+	listPlansHandler *application.ListPlansHandler,
+	// getStatusHandler *application.GetSubscriptionStatusHandler,
+	// purchaseHandler *application.PurchaseSubscriptionHandler,
+	// renewHandler *application.RenewSubscriptionHandler,
+	// cancelAutoRenewHandler *application.CancelAutoRenewHandler,
+	// enableAutoRenewHandler *application.EnableAutoRenewHandler,
 ) *HTTPHandler {
 	return &HTTPHandler{
-		//listPlansHandler:       listPlansHandler,
+		listPlansHandler: listPlansHandler,
 		//getStatusHandler:       getStatusHandler,
 		//purchaseHandler:        purchaseHandler,
 		//renewHandler:           renewHandler,
@@ -35,94 +39,59 @@ func NewHTTPHandler(
 	}
 }
 
-// ------------------------------------------------------------------------
-// Request/Response DTOs
-// ------------------------------------------------------------------------
-
-type PlanListItemResponse struct {
-	ID               int64  `json:"id"`
-	Title            string `json:"title"`
-	Type             string `json:"type"`
-	PriceAmount      int64  `json:"price_amount"`
-	Currency         string `json:"currency"`
-	RenewalDiscount  int    `json:"renewal_discount"`
-	AutoRenewDefault bool   `json:"auto_renew_default"`
-	Description      string `json:"description"`
-}
-
-type SubscriptionStatusResponse struct {
-	ID               int64  `json:"id"`
-	PlanID           int64  `json:"plan_id"`
-	PlanTitle        string `json:"plan_title"`
-	Status           string `json:"status"`
-	StartDate        string `json:"start_date"`
-	EndDate          string `json:"end_date"`
-	DaysRemaining    int    `json:"days_remaining"`
-	AutoRenewEnabled bool   `json:"auto_renew_enabled"`
-	RenewalCount     int    `json:"renewal_count"`
-	LastRenewalDate  string `json:"last_renewal_date"`
-	PaymentAmount    int64  `json:"payment_amount"`
-	DiscountApplied  int    `json:"discount_applied"`
-	IsExpired        bool   `json:"is_expired"`
-	IsActive         bool   `json:"is_active"`
-}
-
-type PurchaseRequest struct {
-	PlanID    int64 `json:"plan_id" validate:"required"`
-	AutoRenew bool  `json:"auto_renew"`
-}
-
-type PurchaseResponse struct {
-	TransactionID string `json:"transaction_id"`
-	RedirectURL   string `json:"redirect_url"`
-}
-
-type RenewRequest struct {
-	PlanID int64 `json:"plan_id"` // optional, if empty, use current plan
-}
-
-type EnableAutoRenewRequest struct {
-	Enabled bool `json:"enabled"`
-}
-
-// ------------------------------------------------------------------------
-// Handlers
-// ------------------------------------------------------------------------
-//
-// // ListPlans handles GET /subscriptions/plans
+// ListPlans handles GET /api/v1/subscriptions/plans
 func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
-	//	// Extract user roles from context (set by JWT middleware via API Gateway)
-	//	roles, ok := r.Context().Value("user_roles").([]string)
-	//	if !ok || len(roles) == 0 {
-	//		// If no roles, maybe return empty list or error
-	//		httpx.SuccessResponse(w, http.StatusOK, []PlanListItemResponse{})
-	//		return
-	//	}
-	//
-	//	plans, err := h.listPlansHandler.Handle(r.Context(), roles)
-	//	if err != nil {
-	//		h.handleError(w, err)
-	//		return
-	//	}
-	//
-	//	resp := make([]PlanListItemResponse, len(plans))
-	//	for i, p := range plans {
-	//		resp[i] = PlanListItemResponse{
-	//			ID:               p.ID,
-	//			Title:            p.Title,
-	//			Type:             p.Type.String(),
-	//			PriceAmount:      p.Price.Amount(),
-	//			Currency:         p.Price.Currency(),
-	//			RenewalDiscount:  p.RenewalDiscount.Int(),
-	//			AutoRenewDefault: p.AutoRenewDefault,
-	//			Description:      p.Description,
-	//		}
-	//	}
-	//	httpx.SuccessResponse(w, http.StatusOK, resp)
-	return nil
+	reqLogger := logger.GetCtxLogger(c)
+
+	if userID, ok := c.Locals("user_id").(string); ok && userID != "" {
+		reqLogger = logger.WithUserID(reqLogger, userID)
+	}
+
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "Subscriptions-ListPlans")
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	roles, ok := c.Locals("user_roles").([]string)
+	if !ok || len(roles) == 0 {
+		reqLogger.Warn("listing plans failed: missing or invalid user_roles")
+		return h.handleError(c, domain.ErrUnthorized)
+	}
+	reqLogger.Info("listing plans",
+		slog.Any("roles", roles),
+	)
+
+	// Build command: only set Role if the query parameter is non-empty
+	var cmd application.ListPlansCommand
+	if len(roles) != 0 {
+		cmd = application.ListPlansCommand{Role: roles}
+	} else {
+		cmd = application.ListPlansCommand{Role: []string{}}
+	}
+
+	plans, err := h.listPlansHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("subscriptions - list plans failed",
+			slog.String("error", err.Error()),
+			slog.Any("roles", roles),
+		)
+		return h.handleError(c, err)
+	}
+
+	reqLogger.Info("subscriptions - plans listed successfully",
+		slog.Int("count", len(plans)),
+		slog.Any("roles", roles),
+	)
+
+	resp := make([]PlanListItemResponse, len(plans))
+	for i, p := range plans {
+		resp[i] = h.toPlanResponse(p)
+	}
+
+	return httpx.Success(c, fiber.StatusOK, resp)
 }
 
-// // GetStatus handles GET /subscriptions/status
+// // GetStatus handles GET /api/v1/subscriptions/status
 func (h *HTTPHandler) GetStatus(c fiber.Ctx) error {
 	//	userID, ok := r.Context().Value("user_id").(string)
 	//	if !ok || userID == "" {
@@ -171,7 +140,7 @@ func (h *HTTPHandler) GetStatus(c fiber.Ctx) error {
 	return nil
 }
 
-// // Purchase handles POST /subscriptions/purchase
+// // Purchase handles POST /api/v1/subscriptions/purchase
 func (h *HTTPHandler) Purchase(c fiber.Ctx) error {
 	//	userID, ok := r.Context().Value("user_id").(string)
 	//	if !ok || userID == "" {
@@ -206,7 +175,7 @@ func (h *HTTPHandler) Purchase(c fiber.Ctx) error {
 	return nil
 }
 
-// // Renew handles POST /subscriptions/renew
+// // Renew handles POST /api/v1/subscriptions/renew
 func (h *HTTPHandler) Renew(c fiber.Ctx) error {
 	//	userID, ok := r.Context().Value("user_id").(string)
 	//	if !ok || userID == "" {
@@ -241,7 +210,7 @@ func (h *HTTPHandler) Renew(c fiber.Ctx) error {
 	return nil
 }
 
-// // CancelAutoRenew handles POST /subscriptions/auto-renew/cancel
+// // CancelAutoRenew handles POST /api/v1/subscriptions/auto-renew/cancel
 func (h *HTTPHandler) CancelAutoRenew(c fiber.Ctx) error {
 	//	userID, ok := r.Context().Value("user_id").(string)
 	//	if !ok || userID == "" {
@@ -263,7 +232,7 @@ func (h *HTTPHandler) CancelAutoRenew(c fiber.Ctx) error {
 	return nil
 }
 
-// // EnableAutoRenew handles POST /subscriptions/auto-renew/enable
+// // EnableAutoRenew handles POST /api/v1/subscriptions/auto-renew/enable
 func (h *HTTPHandler) EnableAutoRenew(c fiber.Ctx) error {
 	//	userID, ok := r.Context().Value("user_id").(string)
 	//	if !ok || userID == "" {

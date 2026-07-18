@@ -45,8 +45,4 @@ func Setup(
 		user.Post("/auto-renew/cancel", subHTTP.CancelAutoRenew)
 		user.Post("/auto-renew/enable", subHTTP.EnableAutoRenew)
 	}
-
-	// webhook (Payment Service Callback)
-	// No auth middleware (signature verified inside handler)
-	//v1.Post("/webhooks/payment", subHTTP.PaymentWebhook)
 }

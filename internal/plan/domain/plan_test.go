@@ -326,12 +326,12 @@ func TestPlan(t *testing.T) {
 		}
 	})
 
-	t.Run("Events", func(t *testing.T) {
+	t.Run("events", func(t *testing.T) {
 		p := makeValidPlan()
-		// Initially no Events? NewPlan doesn't add Events.
+		// Initially no events? NewPlan doesn't add events.
 		events := p.PullEvents()
 		if len(events) != 0 {
-			t.Errorf("expected 0 Events, got %d", len(events))
+			t.Errorf("expected 0 events, got %d", len(events))
 		}
 		// Update adds event
 		_ = p.Update("updated", PlanTypeYearly, price, roles, discount, true, "", adminID.String())
@@ -354,7 +354,7 @@ func TestPlan(t *testing.T) {
 		// PullEvents clears
 		events = p.PullEvents()
 		if len(events) != 0 {
-			t.Errorf("expected 0 Events after pull, got %d", len(events))
+			t.Errorf("expected 0 events after pull, got %d", len(events))
 		}
 	})
 
@@ -414,7 +414,7 @@ func TestPlan(t *testing.T) {
 		assert.NotZero(t, p.UpdatedAt)
 		assert.Equal(t, admin, p.UpdatedBy)
 
-		// Pull Events to verify event was added
+		// Pull events to verify event was added
 		events := p.PullEvents()
 		require.Len(t, events, 1)
 		deactivated, ok := events[0].(*PlanDeactivated)

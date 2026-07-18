@@ -2,8 +2,8 @@ package domain
 
 import "errors"
 
-// Sentinel errors for Subscription aggregate
 var (
+	// Subscription errors
 	ErrSubscriptionNotFound      = errors.New("subscription not found")
 	ErrInvalidSubscriptionStatus = errors.New("invalid subscription status")
 	ErrInvalidStatusTransition   = errors.New("invalid status transition")
@@ -19,4 +19,13 @@ var (
 	ErrPaymentAmountRequired     = errors.New("payment amount is required for activation")
 	ErrCannotCancelExpired       = errors.New("cannot cancel an already expired subscription")
 	ErrCannotCancelPending       = errors.New("cannot cancel a pending subscription")
+	ErrNoPaymentMethod           = errors.New("no payment method found")
+	ErrInsufficientBalance       = errors.New("insufficient balance")
+	ErrPlanInactive              = errors.New("plan is inactive or deleted")
+	ErrNoActiveSubscription      = errors.New("no active subscription found")
+	ErrDiscountWindowExpired     = errors.New("discount window has expired")
+	ErrInvalidUserID             = errors.New("invalid user id")
+	ErrUnthorized                = errors.New("unathorized")
+	ErrInvalidInput              = errors.New("invalid input")
+	ErrInvalidSubscriptionID     = errors.New("invalid subscription id")
 )

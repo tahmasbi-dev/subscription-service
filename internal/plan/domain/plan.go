@@ -23,7 +23,7 @@ type Plan struct {
 	UpdatedBy        string
 	DeletedAt        *time.Time
 	DeletedBy        string
-	Events           []DomainEvent
+	events           []DomainEvent
 }
 
 // NewPlan creates a new Plan aggregate with validation.
@@ -88,7 +88,7 @@ func NewPlan(
 		CreatedAt:        now,
 		CreatedBy:        createdBy,
 		UpdatedAt:        now,
-		Events:           []DomainEvent{},
+		events:           []DomainEvent{},
 	}
 
 	// Generate ID? The repository will assign it before saving.
@@ -197,12 +197,12 @@ func (p *Plan) Restore(updatedBy string) error {
 
 // AddEvent Domains' Event handling
 func (p *Plan) AddEvent(event DomainEvent) {
-	p.Events = append(p.Events, event)
+	p.events = append(p.events, event)
 }
 
-// PullEvents returns all pending Events and clears the internal list.
+// PullEvents returns all pending events and clears the internal list.
 func (p *Plan) PullEvents() []DomainEvent {
-	events := p.Events
-	p.Events = []DomainEvent{}
+	events := p.events
+	p.events = []DomainEvent{}
 	return events
 }

@@ -1,6 +1,5 @@
 # Database migrations
-MIGRATE_CMD=goose -dir migrations postgres "postgresql://$(DB_USER):$(DB_PASS)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=disable"
-
+MIGRATE_CMD := migrate -path migrations -database "postgres://subuser:subpassword@localhost:5432/sub_db?sslmode=disable"
 migrate-up:
 	$(MIGRATE_CMD) up
 

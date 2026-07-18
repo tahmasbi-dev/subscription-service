@@ -43,7 +43,7 @@ type Plan struct {
 }
 
 type Subscription struct {
-	ID               int64              `json:"id"`
+	ID               pgtype.UUID        `json:"id"`
 	UserID           string             `json:"user_id"`
 	PlanID           int64              `json:"plan_id"`
 	Status           string             `json:"status"`

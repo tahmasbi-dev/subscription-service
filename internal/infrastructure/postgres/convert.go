@@ -67,7 +67,7 @@ func ToUUIDStr(u pgtype.UUID) string {
 }
 
 // Helper string -> pgtype.UUID
-func toPgUUID(s string) pgtype.UUID {
+func ToPgUUID(s string) pgtype.UUID {
 	if s == "" {
 		return pgtype.UUID{Valid: false}
 	}
@@ -80,11 +80,15 @@ func toPgUUID(s string) pgtype.UUID {
 	return pgtype.UUID{Bytes: u, Valid: true}
 }
 
+func ToPgInt8(v int64) pgtype.Int8 {
+	return pgtype.Int8{Int64: v, Valid: true}
+}
+
 func toPgUUIDPtr(s *string) pgtype.UUID {
 	if s == nil {
 		return pgtype.UUID{Valid: false}
 	}
-	return toPgUUID(*s)
+	return ToPgUUID(*s)
 }
 
 func toStrPtr(t pgtype.Text) *string {

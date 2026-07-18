@@ -46,27 +46,27 @@ func (o *OutboxRepository) Save(ctx context.Context, tx pgx.Tx, msg *OutboxMessa
 
 func (o *OutboxRepository) ListPending(ctx context.Context, limit int) ([]*OutboxMessage, error) {
 	//TODO implement me
-	panic("implement me")
+	return nil, nil
 }
 
 func (o *OutboxRepository) LockMessages(ctx context.Context, workerID string, limit int) ([]*OutboxMessage, error) {
 	//TODO implement me
-	panic("implement me")
+	return nil, nil
 }
 
 func (o *OutboxRepository) MarkPublished(ctx context.Context, tx pgx.Tx, msgID int64) error {
 	//TODO implement me
-	panic("implement me")
+	return nil
 }
 
 func (o *OutboxRepository) DeletePublished(ctx context.Context, olderThan time.Time) error {
 	//TODO implement me
-	panic("implement me")
+	return nil
 }
 
 func (o *OutboxRepository) UnlockStaleMessages(ctx context.Context, olderThan time.Time) error {
 	//TODO implement me
-	panic("implement me")
+	return nil
 }
 
 // NewOutboxRepository creates a new instance.

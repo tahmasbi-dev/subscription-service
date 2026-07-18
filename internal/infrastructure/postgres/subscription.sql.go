@@ -11,122 +11,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const CreateSubscription = `-- name: CreateSubscription :one
-INSERT INTO subscription (
-    user_id, plan_id, status, start_date, end_date,
+const GetActiveSubscriptionByUserID = `-- name: GetActiveSubscriptionByUserID :one
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
     payment_amount, discount_applied, cancelled_at,
-    created_at, updated_at
-) VALUES (
-             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
-         )
-    RETURNING id, user_id, plan_id, status, start_date, end_date,
-          auto_renew_enabled, renewal_count, last_renewal_date,
-          payment_amount, discount_applied, cancelled_at,
-          created_at, updated_at
-`
-
-type CreateSubscriptionParams struct {
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-type CreateSubscriptionRow struct {
-	ID               int64              `json:"id"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) CreateSubscription(ctx context.Context, arg CreateSubscriptionParams) (CreateSubscriptionRow, error) {
-	row := q.db.QueryRow(ctx, CreateSubscription,
-		arg.UserID,
-		arg.PlanID,
-		arg.Status,
-		arg.StartDate,
-		arg.EndDate,
-		arg.AutoRenewEnabled,
-		arg.RenewalCount,
-		arg.LastRenewalDate,
-		arg.PaymentAmount,
-		arg.DiscountApplied,
-		arg.CancelledAt,
-		arg.CreatedAt,
-		arg.UpdatedAt,
-	)
-	var i CreateSubscriptionRow
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.PlanID,
-		&i.Status,
-		&i.StartDate,
-		&i.EndDate,
-		&i.AutoRenewEnabled,
-		&i.RenewalCount,
-		&i.LastRenewalDate,
-		&i.PaymentAmount,
-		&i.DiscountApplied,
-		&i.CancelledAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const GetActiveSubscriptionByUserID = `-- name: GetActiveSubscriptionByUserID :one
-SELECT id, user_id, plan_id, status, start_date, end_date,
-       auto_renew_enabled, renewal_count, last_renewal_date,
-       payment_amount, discount_applied, cancelled_at,
-       created_at, updated_at
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
 FROM subscription
 WHERE user_id = $1
   AND status = 'active'
+  AND deleted_at IS NULL
 ORDER BY id DESC
     LIMIT 1
 `
 
-type GetActiveSubscriptionByUserIDRow struct {
-	ID               int64              `json:"id"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) GetActiveSubscriptionByUserID(ctx context.Context, userID string) (GetActiveSubscriptionByUserIDRow, error) {
+func (q *Queries) GetActiveSubscriptionByUserID(ctx context.Context, userID string) (Subscription, error) {
 	row := q.db.QueryRow(ctx, GetActiveSubscriptionByUserID, userID)
-	var i GetActiveSubscriptionByUserIDRow
+	var i Subscription
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -141,42 +43,32 @@ func (q *Queries) GetActiveSubscriptionByUserID(ctx context.Context, userID stri
 		&i.DiscountApplied,
 		&i.CancelledAt,
 		&i.CreatedAt,
+		&i.CreatedBy,
 		&i.UpdatedAt,
+		&i.UpdatedBy,
+		&i.DeletedAt,
+		&i.DeletedBy,
 	)
 	return i, err
 }
 
 const GetLatestSubscriptionByUserID = `-- name: GetLatestSubscriptionByUserID :one
-SELECT id, user_id, plan_id, status, start_date, end_date,
-       auto_renew_enabled, renewal_count, last_renewal_date,
-       payment_amount, discount_applied, cancelled_at,
-       created_at, updated_at
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
 FROM subscription
 WHERE user_id = $1
-ORDER BY id DESC
+  AND deleted_at IS NULL
+ORDER BY created_at DESC, id DESC
     LIMIT 1
 `
 
-type GetLatestSubscriptionByUserIDRow struct {
-	ID               int64              `json:"id"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) GetLatestSubscriptionByUserID(ctx context.Context, userID string) (GetLatestSubscriptionByUserIDRow, error) {
+func (q *Queries) GetLatestSubscriptionByUserID(ctx context.Context, userID string) (Subscription, error) {
 	row := q.db.QueryRow(ctx, GetLatestSubscriptionByUserID, userID)
-	var i GetLatestSubscriptionByUserIDRow
+	var i Subscription
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -191,40 +83,30 @@ func (q *Queries) GetLatestSubscriptionByUserID(ctx context.Context, userID stri
 		&i.DiscountApplied,
 		&i.CancelledAt,
 		&i.CreatedAt,
+		&i.CreatedBy,
 		&i.UpdatedAt,
+		&i.UpdatedBy,
+		&i.DeletedAt,
+		&i.DeletedBy,
 	)
 	return i, err
 }
 
 const GetSubscriptionByID = `-- name: GetSubscriptionByID :one
-SELECT id, user_id, plan_id, status, start_date, end_date,
-       auto_renew_enabled, renewal_count, last_renewal_date,
-       payment_amount, discount_applied, cancelled_at,
-       created_at, updated_at
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
 FROM subscription
 WHERE id = $1
+  AND deleted_at IS NULL
 `
 
-type GetSubscriptionByIDRow struct {
-	ID               int64              `json:"id"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) GetSubscriptionByID(ctx context.Context, id int64) (GetSubscriptionByIDRow, error) {
+func (q *Queries) GetSubscriptionByID(ctx context.Context, id pgtype.UUID) (Subscription, error) {
 	row := q.db.QueryRow(ctx, GetSubscriptionByID, id)
-	var i GetSubscriptionByIDRow
+	var i Subscription
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
@@ -239,48 +121,39 @@ func (q *Queries) GetSubscriptionByID(ctx context.Context, id int64) (GetSubscri
 		&i.DiscountApplied,
 		&i.CancelledAt,
 		&i.CreatedAt,
+		&i.CreatedBy,
 		&i.UpdatedAt,
+		&i.UpdatedBy,
+		&i.DeletedAt,
+		&i.DeletedBy,
 	)
 	return i, err
 }
 
 const ListAutoRenewDue = `-- name: ListAutoRenewDue :many
-SELECT id, user_id, plan_id, status, start_date, end_date,
-       auto_renew_enabled, renewal_count, last_renewal_date,
-       payment_amount, discount_applied, cancelled_at,
-       created_at, updated_at
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
 FROM subscription
 WHERE status = 'active'
+  AND deleted_at IS NULL
   AND auto_renew_enabled = true
   AND end_date <= (CURRENT_TIMESTAMP + INTERVAL '24 hours')
+ORDER BY end_date ASC
 `
 
-type ListAutoRenewDueRow struct {
-	ID               int64              `json:"id"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) ListAutoRenewDue(ctx context.Context) ([]ListAutoRenewDueRow, error) {
+func (q *Queries) ListAutoRenewDue(ctx context.Context) ([]Subscription, error) {
 	rows, err := q.db.Query(ctx, ListAutoRenewDue)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListAutoRenewDueRow{}
+	items := []Subscription{}
 	for rows.Next() {
-		var i ListAutoRenewDueRow
+		var i Subscription
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -295,7 +168,11 @@ func (q *Queries) ListAutoRenewDue(ctx context.Context) ([]ListAutoRenewDueRow, 
 			&i.DiscountApplied,
 			&i.CancelledAt,
 			&i.CreatedAt,
+			&i.CreatedBy,
 			&i.UpdatedAt,
+			&i.UpdatedBy,
+			&i.DeletedAt,
+			&i.DeletedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -308,41 +185,28 @@ func (q *Queries) ListAutoRenewDue(ctx context.Context) ([]ListAutoRenewDueRow, 
 }
 
 const ListExpiringInDays = `-- name: ListExpiringInDays :many
-SELECT id, user_id, plan_id, status, start_date, end_date,
-       auto_renew_enabled, renewal_count, last_renewal_date,
-       payment_amount, discount_applied, cancelled_at,
-       created_at, updated_at
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
 FROM subscription
 WHERE status = 'active'
-  AND DATE(end_date) = CURRENT_DATE + $1
+  AND deleted_at IS NULL
+  AND DATE(end_date) = CURRENT_DATE + ($1::int || ' days')::interval
+ORDER BY end_date ASC
 `
 
-type ListExpiringInDaysRow struct {
-	ID               int64              `json:"id"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) ListExpiringInDays(ctx context.Context, dollar_1 interface{}) ([]ListExpiringInDaysRow, error) {
+func (q *Queries) ListExpiringInDays(ctx context.Context, dollar_1 int32) ([]Subscription, error) {
 	rows, err := q.db.Query(ctx, ListExpiringInDays, dollar_1)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListExpiringInDaysRow{}
+	items := []Subscription{}
 	for rows.Next() {
-		var i ListExpiringInDaysRow
+		var i Subscription
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -357,7 +221,11 @@ func (q *Queries) ListExpiringInDays(ctx context.Context, dollar_1 interface{}) 
 			&i.DiscountApplied,
 			&i.CancelledAt,
 			&i.CreatedAt,
+			&i.CreatedBy,
 			&i.UpdatedAt,
+			&i.UpdatedBy,
+			&i.DeletedAt,
+			&i.DeletedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -370,13 +238,17 @@ func (q *Queries) ListExpiringInDays(ctx context.Context, dollar_1 interface{}) 
 }
 
 const ListSubscriptionsByStatusAndEndDate = `-- name: ListSubscriptionsByStatusAndEndDate :many
-SELECT id, user_id, plan_id, status, start_date, end_date,
-       auto_renew_enabled, renewal_count, last_renewal_date,
-       payment_amount, discount_applied, cancelled_at,
-       created_at, updated_at
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
 FROM subscription
 WHERE status = $1
   AND end_date = $2
+  AND deleted_at IS NULL
+ORDER BY id ASC
 `
 
 type ListSubscriptionsByStatusAndEndDateParams struct {
@@ -384,32 +256,15 @@ type ListSubscriptionsByStatusAndEndDateParams struct {
 	EndDate pgtype.Timestamptz `json:"end_date"`
 }
 
-type ListSubscriptionsByStatusAndEndDateRow struct {
-	ID               int64              `json:"id"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg ListSubscriptionsByStatusAndEndDateParams) ([]ListSubscriptionsByStatusAndEndDateRow, error) {
+func (q *Queries) ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg ListSubscriptionsByStatusAndEndDateParams) ([]Subscription, error) {
 	rows, err := q.db.Query(ctx, ListSubscriptionsByStatusAndEndDate, arg.Status, arg.EndDate)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSubscriptionsByStatusAndEndDateRow{}
+	items := []Subscription{}
 	for rows.Next() {
-		var i ListSubscriptionsByStatusAndEndDateRow
+		var i Subscription
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -424,7 +279,11 @@ func (q *Queries) ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg L
 			&i.DiscountApplied,
 			&i.CancelledAt,
 			&i.CreatedAt,
+			&i.CreatedBy,
 			&i.UpdatedAt,
+			&i.UpdatedBy,
+			&i.DeletedAt,
+			&i.DeletedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -436,22 +295,67 @@ func (q *Queries) ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg L
 	return items, nil
 }
 
-const UpdateSubscription = `-- name: UpdateSubscription :exec
+const SoftDeleteSubscription = `-- name: SoftDeleteSubscription :execrows
 UPDATE subscription
-SET status = $1,
-    end_date = $2,
-    auto_renew_enabled = $3,
-    renewal_count = $4,
-    last_renewal_date = $5,
-    payment_amount = $6,
-    discount_applied = $7,
-    cancelled_at = $8,
-    updated_at = $9
-WHERE id = $10
+SET
+    deleted_at = NOW(),
+    deleted_by = $2,
+    updated_at = NOW(),
+    updated_by = $2
+WHERE id = $1
+  AND deleted_at IS NULL
+  AND (status = 'cancelled' OR status = 'expired')
 `
 
-type UpdateSubscriptionParams struct {
+type SoftDeleteSubscriptionParams struct {
+	ID        pgtype.UUID `json:"id"`
+	DeletedBy pgtype.Text `json:"deleted_by"`
+}
+
+func (q *Queries) SoftDeleteSubscription(ctx context.Context, arg SoftDeleteSubscriptionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, SoftDeleteSubscription, arg.ID, arg.DeletedBy)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const UpsertSubscription = `-- name: UpsertSubscription :one
+INSERT INTO subscription (
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
+) VALUES (
+             COALESCE($1, uuid_generate_v4()),  -- if ID is NULL/invalid, generate new UUID
+             $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+             $13, $14, $15, $16, $17, $18
+         ) ON CONFLICT (id) DO UPDATE SET
+    user_id = EXCLUDED.user_id,
+    plan_id = EXCLUDED.plan_id,
+    status = EXCLUDED.status,
+    start_date = EXCLUDED.start_date,
+    end_date = EXCLUDED.end_date,
+    auto_renew_enabled = EXCLUDED.auto_renew_enabled,
+    renewal_count = EXCLUDED.renewal_count,
+    last_renewal_date = EXCLUDED.last_renewal_date,
+    payment_amount = EXCLUDED.payment_amount,
+    discount_applied = EXCLUDED.discount_applied,
+    cancelled_at = EXCLUDED.cancelled_at,
+    updated_at = NOW(),
+    updated_by = EXCLUDED.updated_by,
+    deleted_at = EXCLUDED.deleted_at,
+    deleted_by = EXCLUDED.deleted_by
+    RETURNING id, user_id, plan_id, status, start_date, end_date, auto_renew_enabled, renewal_count, last_renewal_date, payment_amount, discount_applied, cancelled_at, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by
+`
+
+type UpsertSubscriptionParams struct {
+	Column1          interface{}        `json:"column_1"`
+	UserID           string             `json:"user_id"`
+	PlanID           int64              `json:"plan_id"`
 	Status           string             `json:"status"`
+	StartDate        pgtype.Timestamptz `json:"start_date"`
 	EndDate          pgtype.Timestamptz `json:"end_date"`
 	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
 	RenewalCount     int32              `json:"renewal_count"`
@@ -459,13 +363,21 @@ type UpdateSubscriptionParams struct {
 	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
 	DiscountApplied  int32              `json:"discount_applied"`
 	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	CreatedBy        pgtype.Text        `json:"created_by"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-	ID               int64              `json:"id"`
+	UpdatedBy        pgtype.Text        `json:"updated_by"`
+	DeletedAt        pgtype.Timestamptz `json:"deleted_at"`
+	DeletedBy        pgtype.Text        `json:"deleted_by"`
 }
 
-func (q *Queries) UpdateSubscription(ctx context.Context, arg UpdateSubscriptionParams) error {
-	_, err := q.db.Exec(ctx, UpdateSubscription,
+func (q *Queries) UpsertSubscription(ctx context.Context, arg UpsertSubscriptionParams) (Subscription, error) {
+	row := q.db.QueryRow(ctx, UpsertSubscription,
+		arg.Column1,
+		arg.UserID,
+		arg.PlanID,
 		arg.Status,
+		arg.StartDate,
 		arg.EndDate,
 		arg.AutoRenewEnabled,
 		arg.RenewalCount,
@@ -473,8 +385,33 @@ func (q *Queries) UpdateSubscription(ctx context.Context, arg UpdateSubscription
 		arg.PaymentAmount,
 		arg.DiscountApplied,
 		arg.CancelledAt,
+		arg.CreatedAt,
+		arg.CreatedBy,
 		arg.UpdatedAt,
-		arg.ID,
+		arg.UpdatedBy,
+		arg.DeletedAt,
+		arg.DeletedBy,
 	)
-	return err
+	var i Subscription
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.PlanID,
+		&i.Status,
+		&i.StartDate,
+		&i.EndDate,
+		&i.AutoRenewEnabled,
+		&i.RenewalCount,
+		&i.LastRenewalDate,
+		&i.PaymentAmount,
+		&i.DiscountApplied,
+		&i.CancelledAt,
+		&i.CreatedAt,
+		&i.CreatedBy,
+		&i.UpdatedAt,
+		&i.UpdatedBy,
+		&i.DeletedAt,
+		&i.DeletedBy,
+	)
+	return i, err
 }

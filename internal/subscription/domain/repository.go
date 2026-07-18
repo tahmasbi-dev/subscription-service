@@ -3,15 +3,17 @@ package domain
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Repository defines the persistence contract for Subscription aggregates.
 type Repository interface {
 	// Save inserts or updates a subscription.
-	Save(ctx context.Context, sub *Subscription) error
+	Save(ctx context.Context, tx pgx.Tx, sub *Subscription) (*Subscription, error)
 
 	// GetByID retrieves a subscription by its ID.
-	GetByID(ctx context.Context, id int64) (*Subscription, error)
+	GetByID(ctx context.Context, id string) (*Subscription, error)
 
 	// GetActiveByUserID retrieves the currently active subscription for a user.
 	// Returns nil if no active subscription exists.

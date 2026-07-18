@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/requestid"
+	"github.com/google/uuid"
 )
 
 // RequestLoggerMiddleware logs requests
@@ -13,15 +13,15 @@ func RequestLoggerMiddleware(logger *slog.Logger) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		start := time.Now()
 
-		// request ID get or create
-		reqID := c.Locals("request_id")
-		if reqID == nil {
-			reqID = requestid.New()
+		// Get request ID from locals (set by requestid middleware)
+		reqID, ok := c.Locals("request_id").(string)
+		if !ok || reqID == "" {
+			// Fallback: generate a new UUID
+			reqID = uuid.New().String()
 			c.Locals("request_id", reqID)
 		}
 
-		// request_id
-		reqLogger := WithRequestID(logger, reqID.(string))
+		reqLogger := WithRequestID(logger, reqID)
 		SetCtxLogger(c, reqLogger)
 
 		err := c.Next()

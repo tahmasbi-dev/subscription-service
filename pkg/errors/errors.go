@@ -20,6 +20,7 @@ const (
 	ErrInvalidInput           = "INVALID_INPUT"
 	ErrInvalidUserID          = "INVALID_USER_ID"
 	ErrMissingTitle           = "MISSING_TITLE"
+	ErrUnauthorized           = "UNAUTHORIZED"
 
 	// Subscription Errors
 	ErrNoPlanAvailable          = "NO_PLAN_AVAILABLE"
@@ -30,6 +31,9 @@ const (
 	ErrNoSubscriptionHistory    = "NO_SUBSCRIPTION_HISTORY"
 	ErrSubscriptionFetchFailed  = "SUBSCRIPTION_FETCH_FAILED"
 	ErrInvalidExpiryDate        = "INVALID_EXPIRY_DATE"
+	ErrSubscriptionsNotFound    = "SUBSCRIPTION_NOT_FOUND"
+	ErrSubscriptionNotActive    = "SUBSCRIPTION_NOT_ACTIVE"
+	ErrCannotRenewExpired       = "CANNOT_RENEW_EXPIRED"
 
 	// Payment Errors
 	ErrPaymentFailed             = "PAYMENT_FAILED"
@@ -49,6 +53,7 @@ const (
 	ErrPlanInactiveOrDeleted    = "PLAN_INACTIVE_OR_DELETED"
 	ErrAutoRenewDisabled        = "AUTO_RENEW_DISABLED"
 	ErrAutoRenewAlreadyDisabled = "AUTO_RENEW_ALREADY_DISABLED"
+	ErrAutoRenewAlreadyEnabled  = "AUTO_RENEW_ALREADY_ENABLED"
 	ErrCancellationNotConfirmed = "CANCELLATION_NOT_CONFIRMED"
 
 	// Notification Errors

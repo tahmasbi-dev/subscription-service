@@ -3,8 +3,10 @@ package fxmodule
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	planInterfaces "subscription-service/internal/plan/interfaces"
 	subInterfaces "subscription-service/internal/subscription/interfaces"
 	"subscription-service/pkg/logger"
@@ -43,6 +45,12 @@ func ProvideServer(params ServerParams) {
 				slog.String("path", c.Path()),
 				slog.String("method", c.Method()),
 			)
+			if strings.EqualFold(err.Error(), "Not Found") {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+					"code":    "NOT_FOUND",
+					"message": "یافت نشد",
+				})
+			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 				"code":    "INTERNAL_SERVER_ERROR",
 				"message": "خطای سیستمی رخ داده است",
@@ -52,8 +60,8 @@ func ProvideServer(params ServerParams) {
 
 	// Middleware
 	app.Use(requestid.New())
-	app.Use(recover.New())
 	app.Use(logger.RequestLoggerMiddleware(params.Log))
+	app.Use(recover.New())
 
 	// Routes
 	router.Setup(app, params.PlanHTTP, params.SubscriptionHTTP)
@@ -62,7 +70,7 @@ func ProvideServer(params ServerParams) {
 		OnStart: func(ctx context.Context) error {
 			params.Log.Info("starting HTTP server", "port", params.Config.Server.Port)
 			go func() {
-				if err := app.Listen(params.Config.Server.Port); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				if err := app.Listen(fmt.Sprintf(":%s", params.Config.Server.Port)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					params.Log.Error("server error", "error", err)
 				}
 			}()

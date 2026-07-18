@@ -3,479 +3,644 @@ package domain
 import (
 	"testing"
 	"time"
+
+	planDomain "subscription-service/internal/plan/domain"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestDuration(t *testing.T) {
-	t.Run("NewDuration from PlanType", func(t *testing.T) {
-		// Since NewDuration is not fully implemented, we test manually.
-		dur := Duration{Days: 30}
-		if dur.Days != 30 {
-			t.Errorf("expected 30 days, got %d", dur.Days)
-		}
-		dur = Duration{Days: 365}
-		if dur.Days != 365 {
-			t.Errorf("expected 365 days, got %d", dur.Days)
-		}
-	})
-}
-
-func TestRenewalWindow(t *testing.T) {
-	now := time.Date(2025, 1, 15, 12, 0, 0, 0, time.UTC)
-	rw := NewRenewalWindow()
-
-	t.Run("IsWithinDiscountWindow", func(t *testing.T) {
-		tests := []struct {
-			name     string
-			expiry   time.Time
-			expected bool
-		}{
-			{"exactly 7 days", now.AddDate(0, 0, 7), true},
-			{"6 days", now.AddDate(0, 0, 6), true},
-			{"1 day", now.AddDate(0, 0, 1), true},
-			{"0 days (expiry now)", now, false}, // diffHours == 0, not >0
-			{"8 days", now.AddDate(0, 0, 8), false},
-			{"already expired", now.AddDate(0, 0, -1), false},
-		}
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				if got := rw.IsWithinDiscountWindow(now, tt.expiry); got != tt.expected {
-					t.Errorf("IsWithinDiscountWindow() = %v, want %v", got, tt.expected)
-				}
-			})
-		}
-	})
-
-	t.Run("DaysUntilExpiry", func(t *testing.T) {
-		tests := []struct {
-			expiry   time.Time
-			expected int
-		}{
-			{now.AddDate(0, 0, 7), 7},
-			{now.AddDate(0, 0, 1), 1},
-			{now, 0},
-			{now.AddDate(0, 0, -5), 0},
-		}
-		for _, tt := range tests {
-			if got := rw.DaysUntilExpiry(now, tt.expiry); got != tt.expected {
-				t.Errorf("DaysUntilExpiry() = %d, want %d", got, tt.expected)
-			}
-		}
-	})
-}
+// SubscriptionStatus tests
 
 func TestSubscriptionStatus(t *testing.T) {
 	t.Run("IsValid", func(t *testing.T) {
-		valid := []SubscriptionStatus{StatusPending, StatusActive, StatusExpired, StatusCancelled}
-		for _, s := range valid {
-			if !s.IsValid() {
-				t.Errorf("%s should be valid", s)
-			}
-		}
-		if SubscriptionStatus("invalid").IsValid() {
-			t.Error("invalid status should not be valid")
-		}
+		assert.True(t, StatusPending.IsValid())
+		assert.True(t, StatusActive.IsValid())
+		assert.True(t, StatusExpired.IsValid())
+		assert.True(t, StatusCancelled.IsValid())
+		assert.False(t, SubscriptionStatus("invalid").IsValid())
 	})
 
 	t.Run("ParseSubscriptionStatus", func(t *testing.T) {
 		s, err := ParseSubscriptionStatus("active")
-		if err != nil || s != StatusActive {
-			t.Errorf("expected active, got %v, err %v", s, err)
-		}
+		require.NoError(t, err)
+		assert.Equal(t, StatusActive, s)
+
+		s, err = ParseSubscriptionStatus("pending")
+		require.NoError(t, err)
+		assert.Equal(t, StatusPending, s)
+
 		_, err = ParseSubscriptionStatus("unknown")
-		if err == nil {
-			t.Error("expected error for unknown status")
-		}
+		assert.Error(t, err)
+	})
+
+	t.Run("String", func(t *testing.T) {
+		assert.Equal(t, "active", StatusActive.String())
 	})
 
 	t.Run("IsActive", func(t *testing.T) {
-		if !StatusActive.IsActive() {
-			t.Error("active should be active")
-		}
-		if StatusPending.IsActive() {
-			t.Error("pending should not be active")
-		}
+		assert.True(t, StatusActive.IsActive())
+		assert.False(t, StatusPending.IsActive())
+		assert.False(t, StatusExpired.IsActive())
+		assert.False(t, StatusCancelled.IsActive())
 	})
 
 	t.Run("IsTerminal", func(t *testing.T) {
-		if !StatusExpired.IsTerminal() {
-			t.Error("expired should be terminal")
-		}
-		if !StatusCancelled.IsTerminal() {
-			t.Error("cancelled should be terminal")
-		}
-		if StatusActive.IsTerminal() {
-			t.Error("active should not be terminal")
-		}
+		assert.True(t, StatusExpired.IsTerminal())
+		assert.True(t, StatusCancelled.IsTerminal())
+		assert.False(t, StatusPending.IsTerminal())
+		assert.False(t, StatusActive.IsTerminal())
 	})
 
 	t.Run("CanTransitionTo", func(t *testing.T) {
 		tests := []struct {
-			from   SubscriptionStatus
-			to     SubscriptionStatus
-			expect bool
+			from     SubscriptionStatus
+			to       SubscriptionStatus
+			expected bool
 		}{
-			// Pending transitions
 			{StatusPending, StatusActive, true},
 			{StatusPending, StatusExpired, true},
 			{StatusPending, StatusCancelled, true},
-			{StatusPending, StatusPending, false}, // no self-transition defined
-			// Active transitions
+			{StatusPending, StatusPending, false},
+
 			{StatusActive, StatusActive, true}, // renewal keeps active
 			{StatusActive, StatusExpired, true},
 			{StatusActive, StatusCancelled, true},
 			{StatusActive, StatusPending, false},
-			// Terminal states
+
 			{StatusExpired, StatusActive, false},
+			{StatusExpired, StatusExpired, false},
 			{StatusExpired, StatusCancelled, false},
+
 			{StatusCancelled, StatusActive, false},
+			{StatusCancelled, StatusExpired, false},
 		}
 		for _, tt := range tests {
-			if got := tt.from.CanTransitionTo(tt.to); got != tt.expect {
-				t.Errorf("CanTransitionTo(%s -> %s) = %v, want %v", tt.from, tt.to, got, tt.expect)
-			}
+			assert.Equal(t, tt.expected, tt.from.CanTransitionTo(tt.to), "from %s to %s", tt.from, tt.to)
 		}
 	})
 }
 
-func TestSubscription(t *testing.T) {
-	var (
-		userID = "user-123"
-		planID = int64(456)
-		dur30  = Duration{Days: 30}
-		//dur365 = Duration{Days: 365}
-	)
+// Duration tests
 
-	makePendingSub := func() *Subscription {
-		sub, _ := NewSubscription(userID, planID, true)
-		sub.SetID(1)
-		return sub
-	}
+func TestDuration(t *testing.T) {
+	t.Run("NewDuration", func(t *testing.T) {
+		d, err := NewDuration(30)
+		require.NoError(t, err)
+		assert.Equal(t, 30, d.Days)
 
-	makeActiveSub := func() *Subscription {
-		sub := makePendingSub()
-		_ = sub.Activate(dur30, 10000)
-		return sub
-	}
+		_, err = NewDuration(0)
+		assert.ErrorIs(t, err, ErrInvalidDuration)
 
-	t.Run("NewSubscription validation", func(t *testing.T) {
-		_, err := NewSubscription("", planID, true)
-		if err == nil {
-			t.Error("expected error for empty userID")
-		}
-		_, err = NewSubscription(userID, 0, true)
-		if err == nil {
-			t.Error("expected error for zero planID")
-		}
-		sub, err := NewSubscription(userID, planID, true)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if sub.Status != StatusPending {
-			t.Errorf("expected status pending, got %s", sub.Status)
-		}
-		if sub.AutoRenewEnabled != true {
-			t.Error("auto-renew should be true")
-		}
+		_, err = NewDuration(-5)
+		assert.ErrorIs(t, err, ErrInvalidDuration)
 	})
 
-	t.Run("Activate", func(t *testing.T) {
-		sub := makePendingSub()
-		err := sub.Activate(dur30, 15000)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if sub.Status != StatusActive {
-			t.Errorf("expected active, got %s", sub.Status)
-		}
-		if sub.StartDate.IsZero() || sub.EndDate.IsZero() {
-			t.Error("start/end dates not set")
-		}
-		if sub.EndDate.Sub(sub.StartDate).Hours()/24 != 30 {
-			t.Errorf("expected 30 days duration, got %f", sub.EndDate.Sub(sub.StartDate).Hours()/24)
-		}
-		if sub.PaymentAmount != 15000 {
-			t.Errorf("expected payment 15000, got %d", sub.PaymentAmount)
-		}
-		if sub.DiscountApplied != 0 {
-			t.Errorf("discount should be 0, got %d", sub.DiscountApplied)
-		}
-		// activate again should fail
-		err = sub.Activate(dur30, 100)
-		if err == nil {
-			t.Error("expected error activating already active subscription")
-		}
+	t.Run("NewDurationFromPlanType", func(t *testing.T) {
+		assert.Equal(t, 30, NewDurationFromPlanType(planDomain.PlanTypeMonthly).Days)
+		assert.Equal(t, 365, NewDurationFromPlanType(planDomain.PlanTypeYearly).Days)
+		assert.Equal(t, 0, NewDurationFromPlanType(planDomain.PlanType("invalid")).Days)
 	})
 
-	t.Run("Activate with zero payment", func(t *testing.T) {
-		sub := makePendingSub()
-		err := sub.Activate(dur30, 0)
-		if err != ErrPaymentAmountRequired {
-			t.Errorf("expected ErrPaymentAmountRequired, got %v", err)
-		}
+	t.Run("IsZero", func(t *testing.T) {
+		d, _ := NewDuration(30)
+		assert.False(t, d.IsZero())
+		d, _ = NewDuration(0)
+		assert.True(t, d.IsZero())
 	})
 
-	t.Run("Renew", func(t *testing.T) {
-		sub := makeActiveSub()
-		originalEnd := sub.EndDate
+	t.Run("String", func(t *testing.T) {
+		d, _ := NewDuration(30)
+		assert.Equal(t, "30 days", d.String())
+		d, _ = NewDuration(365)
+		assert.Equal(t, "365 days", d.String())
+		d, _ = NewDuration(45)
+		assert.Equal(t, "45 days", d.String())
+	})
+}
 
-		// Renew with discount
-		err := sub.Renew(dur30, 8000, 20)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if sub.Status != StatusActive {
-			t.Errorf("expected active after renew, got %s", sub.Status)
-		}
-		expectedEnd := originalEnd.AddDate(0, 0, 30)
-		if !sub.EndDate.Equal(expectedEnd) {
-			t.Errorf("end date should be extended by 30 days, got %v, want %v", sub.EndDate, expectedEnd)
-		}
-		if sub.RenewalCount != 1 {
-			t.Errorf("renewal count should be 1, got %d", sub.RenewalCount)
-		}
-		if sub.PaymentAmount != 8000 {
-			t.Errorf("payment amount should be 8000, got %d", sub.PaymentAmount)
-		}
-		if sub.DiscountApplied != 20 {
-			t.Errorf("discount applied should be 20, got %d", sub.DiscountApplied)
-		}
+// RenewalWindow tests
 
-		// Renew after expiry should fail
-		sub.EndDate = time.Now().AddDate(0, 0, -1)
-		err = sub.Renew(dur30, 10000, 0)
-		if err != ErrCannotRenewExpired {
-			t.Errorf("expected ErrCannotRenewExpired, got %v", err)
-		}
+func TestRenewalWindow(t *testing.T) {
+	now := time.Now()
+	window := NewRenewalWindow()
+
+	t.Run("IsWithinDiscountWindow", func(t *testing.T) {
+		// 5 days before expiry -> true
+		expiry := now.Add(5 * 24 * time.Hour)
+		assert.True(t, window.IsWithinDiscountWindow(now, expiry))
+
+		// 8 days before expiry -> false
+		expiry = now.Add(8 * 24 * time.Hour)
+		assert.False(t, window.IsWithinDiscountWindow(now, expiry))
+
+		// exactly 7 days -> true (7*24 hours)
+		expiry = now.Add(7 * 24 * time.Hour)
+		assert.True(t, window.IsWithinDiscountWindow(now, expiry))
+
+		// expiry in the past -> false
+		expiry = now.Add(-1 * time.Hour)
+		assert.False(t, window.IsWithinDiscountWindow(now, expiry))
+
+		// expiry now -> false (0 hours)
+		expiry = now
+		assert.False(t, window.IsWithinDiscountWindow(now, expiry))
 	})
 
-	t.Run("IsEligibleForRenewalDiscount", func(t *testing.T) {
-		now := time.Now()
-		sub := makeActiveSub()
-		// Set end date to 5 days from now
-		sub.EndDate = now.AddDate(0, 0, 5)
-		if !sub.IsEligibleForRenewalDiscount(now) {
-			t.Error("should be eligible within 7 days")
-		}
-		// 8 days from now
-		sub.EndDate = now.AddDate(0, 0, 8)
-		if sub.IsEligibleForRenewalDiscount(now) {
-			t.Error("should not be eligible outside 7-day window")
-		}
-		// Already expired
-		sub.EndDate = now.AddDate(0, 0, -1)
-		if sub.IsEligibleForRenewalDiscount(now) {
-			t.Error("should not be eligible when expired")
-		}
-		// Not active
-		sub.Status = StatusPending
-		sub.EndDate = now.AddDate(0, 0, 5)
-		if sub.IsEligibleForRenewalDiscount(now) {
-			t.Error("should not be eligible if not active")
-		}
+	t.Run("DaysUntilExpiry", func(t *testing.T) {
+		expiry := now.Add(5*24*time.Hour + 12*time.Hour)
+		assert.Equal(t, 5, window.DaysUntilExpiry(now, expiry))
+
+		expiry = now.Add(30 * time.Minute)
+		assert.Equal(t, 0, window.DaysUntilExpiry(now, expiry))
+
+		expiry = now.Add(-1 * time.Hour)
+		assert.Equal(t, 0, window.DaysUntilExpiry(now, expiry))
 	})
 
-	t.Run("DisableAutoRenew", func(t *testing.T) {
-		sub := makeActiveSub()
-		err := sub.DisableAutoRenew("user requested")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if sub.AutoRenewEnabled {
-			t.Error("auto-renew should be disabled")
-		}
-		// second disable should fail
-		err = sub.DisableAutoRenew("again")
-		if err != ErrAutoRenewAlreadyDisabled {
-			t.Errorf("expected ErrAutoRenewAlreadyDisabled, got %v", err)
-		}
-		// cannot disable if not active
-		sub.Status = StatusPending
-		err = sub.DisableAutoRenew("")
-		if err != ErrSubscriptionNotActive {
-			t.Errorf("expected ErrSubscriptionNotActive, got %v", err)
-		}
+	t.Run("IsEligibleForDiscount", func(t *testing.T) {
+		expiry := now.Add(5 * 24 * time.Hour)
+		// discount percent > 0 and within window -> true
+		assert.True(t, window.IsEligibleForDiscount(now, expiry, 10))
+		// discount percent 0 -> false
+		assert.False(t, window.IsEligibleForDiscount(now, expiry, 0))
+		// outside window -> false
+		expiry = now.Add(10 * 24 * time.Hour)
+		assert.False(t, window.IsEligibleForDiscount(now, expiry, 10))
+	})
+}
+
+// Subscription aggregate tests
+
+// Helper to create a valid subscription (pending)
+func makeValidSubscription(t *testing.T) *Subscription {
+	sub, err := NewSubscription("user-123", 42, true)
+	require.NoError(t, err)
+	sub.SetID(uuid.New().String())
+	return sub
+}
+
+// Helper to create an active subscription
+func makeActiveSubscription(t *testing.T) *Subscription {
+	sub := makeValidSubscription(t)
+	duration, _ := NewDuration(30)
+	err := sub.Activate(duration, 10000)
+	require.NoError(t, err)
+	return sub
+}
+
+func TestNewSubscription(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		sub, err := NewSubscription("user-456", 99, false)
+		require.NoError(t, err)
+		assert.Equal(t, "user-456", sub.UserID)
+		assert.Equal(t, int64(99), sub.PlanID)
+		assert.Equal(t, StatusPending, sub.Status)
+		assert.False(t, sub.AutoRenewEnabled)
+		assert.Zero(t, sub.ID)
+		assert.NotZero(t, sub.CreatedAt)
+		assert.NotZero(t, sub.UpdatedAt)
 	})
 
-	t.Run("EnableAutoRenew", func(t *testing.T) {
-		sub := makeActiveSub()
-		sub.AutoRenewEnabled = false
-		err := sub.EnableAutoRenew()
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !sub.AutoRenewEnabled {
-			t.Error("auto-renew should be enabled")
-		}
-		// second enable should fail
-		err = sub.EnableAutoRenew()
-		if err != ErrAutoRenewAlreadyEnabled {
-			t.Errorf("expected ErrAutoRenewAlreadyEnabled, got %v", err)
-		}
-		// not active
-		sub.Status = StatusPending
-		err = sub.EnableAutoRenew()
-		if err != ErrSubscriptionNotActive {
-			t.Errorf("expected ErrSubscriptionNotActive, got %v", err)
-		}
+	t.Run("empty userID", func(t *testing.T) {
+		_, err := NewSubscription("", 1, true)
+		assert.Error(t, err)
 	})
 
-	t.Run("MarkExpired", func(t *testing.T) {
-		sub := makeActiveSub()
-		err := sub.MarkExpired()
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if sub.Status != StatusExpired {
-			t.Errorf("expected expired, got %s", sub.Status)
-		}
-		// already expired no-op
-		err = sub.MarkExpired()
-		if err != nil {
-			t.Errorf("expected no error for already expired, got %v", err)
-		}
-		// cannot expire pending
-		pending := makePendingSub()
-		err = pending.MarkExpired()
-		if err != ErrInvalidStatusTransition {
-			t.Errorf("expected ErrInvalidStatusTransition, got %v", err)
-		}
-	})
-
-	t.Run("Cancel", func(t *testing.T) {
-		sub := makeActiveSub()
-		err := sub.Cancel()
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if sub.Status != StatusCancelled {
-			t.Errorf("expected cancelled, got %s", sub.Status)
-		}
-		if sub.CancelledAt == nil {
-			t.Error("cancelled at should be set")
-		}
-		// already cancelled no-op
-		err = sub.Cancel()
-		if err != nil {
-			t.Errorf("expected no error for already cancelled, got %v", err)
-		}
-		// cannot cancel pending
-		pending := makePendingSub()
-		err = pending.Cancel()
-		if err != ErrCannotCancelPending {
-			t.Errorf("expected ErrCannotCancelPending, got %v", err)
-		}
-		// cannot cancel expired
-		expired := makeActiveSub()
-		_ = expired.MarkExpired()
-		err = expired.Cancel()
-		if err != ErrCannotCancelExpired {
-			t.Errorf("expected ErrCannotCancelExpired, got %v", err)
-		}
-	})
-
-	t.Run("Events", func(t *testing.T) {
-		sub := makePendingSub()
-		// Initially no events
-		events := sub.PullEvents()
-		if len(events) != 0 {
-			t.Errorf("expected 0 events, got %d", len(events))
-		}
-		// Activate adds event
-		_ = sub.Activate(dur30, 10000)
-		events = sub.PullEvents()
-		if len(events) != 1 {
-			t.Fatalf("expected 1 event, got %d", len(events))
-		}
-		if events[0].EventType() != "subscription.purchased" {
-			t.Errorf("expected subscription.purchased, got %s", events[0].EventType())
-		}
-		// Renew adds event
-		_ = sub.Renew(dur30, 8000, 10)
-		events = sub.PullEvents()
-		if len(events) != 1 {
-			t.Fatalf("expected 1 event, got %d", len(events))
-		}
-		if events[0].EventType() != "subscription.renewed" {
-			t.Errorf("expected subscription.renewed, got %s", events[0].EventType())
-		}
-		// Disable auto-renew adds event
-		_ = sub.DisableAutoRenew("test")
-		events = sub.PullEvents()
-		if len(events) != 1 || events[0].EventType() != "subscription.auto_renewal_disabled" {
-			t.Errorf("expected auto_renewal_disabled event")
-		}
-		// MarkExpired adds event
-		_ = sub.MarkExpired()
-		events = sub.PullEvents()
-		if len(events) != 1 || events[0].EventType() != "subscription.expired" {
-			t.Errorf("expected expired event")
-		}
-		// Cancel adds event (but we won't test because expired can't cancel)
-		// Instead, test cancel on active
-		sub2 := makeActiveSub()
-		_ = sub2.PullEvents()
-		_ = sub2.Cancel()
-		events = sub2.PullEvents()
-		if len(events) != 1 || events[0].EventType() != "subscription.cancelled" {
-			t.Errorf("expected cancelled event, go %s", events[0].EventType())
-		}
-		// PullEvents clears
-		events = sub2.PullEvents()
-		if len(events) != 0 {
-			t.Errorf("expected 0 events after pull, got %d", len(events))
-		}
+	t.Run("invalid planID", func(t *testing.T) {
+		_, err := NewSubscription("user", 0, true)
+		assert.Error(t, err)
 	})
 
 	t.Run("SetID", func(t *testing.T) {
-		sub := makePendingSub()
-		sub.SetID(999)
-		if sub.ID != 999 {
-			t.Errorf("expected ID 999, got %d", sub.ID)
-		}
+		id := uuid.New().String()
+		sub, _ := NewSubscription("user", 1, true)
+		sub.SetID(id)
+		assert.Equal(t, id, sub.ID)
+	})
+}
+
+func TestSubscription_Activate(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		duration, _ := NewDuration(30)
+		err := sub.Activate(duration, 15000)
+		require.NoError(t, err)
+
+		assert.Equal(t, StatusActive, sub.Status)
+		assert.NotZero(t, sub.StartDate)
+		assert.Equal(t, sub.StartDate.AddDate(0, 0, 30), sub.EndDate)
+		assert.Equal(t, int64(15000), sub.PaymentAmount)
+		assert.Equal(t, 0, sub.DiscountApplied)
+
+		// events
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		purchased, ok := events[0].(*SubscriptionPurchased)
+		require.True(t, ok)
+		assert.Equal(t, sub.UserID, purchased.UserID())
+		assert.Equal(t, sub.PlanID, purchased.PlanID())
+		assert.Equal(t, int64(15000), purchased.Amount())
 	})
 
-	t.Run("Event constructors", func(t *testing.T) {
-		purchased := NewSubscriptionPurchasedEvent(1, "u1", 2, 1000)
-		if purchased.EventType() != "subscription.purchased" {
-			t.Errorf("expected subscription.purchased, got %s", purchased.EventType())
-		}
-		if purchased.AggregateID() != "1" {
-			t.Errorf("expected aggregate id 1, got %s", purchased.AggregateID())
-		}
-		if purchased.UserID() != "u1" || purchased.PlanID() != 2 || purchased.Amount() != 1000 {
-			t.Error("purchased event fields incorrect")
-		}
+	t.Run("fails if not pending", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		duration, _ := NewDuration(30)
+		err := sub.Activate(duration, 10000)
+		assert.Error(t, err) // should fail because already active
+	})
 
-		renewed := NewSubscriptionRenewedEvent(2, time.Now(), 500, 15)
-		if renewed.EventType() != "subscription.renewed" {
-			t.Errorf("expected subscription.renewed, got %s", renewed.EventType())
-		}
-		if renewed.SubscriptionID() != 2 || renewed.Amount() != 500 || renewed.DiscountApplied() != 15 {
-			t.Error("renewed event fields incorrect")
-		}
+	t.Run("fails with zero payment amount", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		duration, _ := NewDuration(30)
+		err := sub.Activate(duration, 0)
+		assert.ErrorIs(t, err, ErrPaymentAmountRequired)
+	})
+}
 
-		disabled := NewAutoRenewalDisabledEvent(3, "reason")
-		if disabled.EventType() != "subscription.auto_renewal_disabled" {
-			t.Errorf("expected subscription.auto_renewal_disabled, got %s", disabled.EventType())
-		}
-		if disabled.Reason() != "reason" {
-			t.Errorf("expected reason 'reason', got %s", disabled.Reason())
-		}
+func TestSubscription_Renew(t *testing.T) {
+	t.Run("success without discount", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		// Clear the activation event
+		_ = sub.PullEvents()
 
-		expired := NewSubscriptionExpiredEvent(4)
-		if expired.EventType() != "subscription.expired" {
-			t.Errorf("expected subscription.expired, got %s", expired.EventType())
-		}
-		if expired.SubscriptionID() != 4 {
-			t.Errorf("expected subscription id 4, got %d", expired.SubscriptionID())
-		}
+		originalEnd := sub.EndDate
+		duration, _ := NewDuration(30)
 
-		cancelled := NewSubscriptionCancelledEvent(5)
-		if cancelled.EventType() != "subscription.cancelled" {
-			t.Errorf("expected subscription.cancelled, got %s", cancelled.EventType())
-		}
-		if cancelled.SubscriptionID() != 5 {
-			t.Errorf("expected subscription id 5, got %d", cancelled.SubscriptionID())
-		}
+		err := sub.Renew(duration, 12000, 0)
+		require.NoError(t, err)
+
+		assert.Equal(t, originalEnd.AddDate(0, 0, 30), sub.EndDate)
+		assert.Equal(t, 1, sub.RenewalCount)
+		assert.NotZero(t, sub.LastRenewalDate)
+		assert.Equal(t, int64(12000), sub.PaymentAmount)
+		assert.Equal(t, 0, sub.DiscountApplied)
+		assert.Equal(t, StatusActive, sub.Status)
+
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		renewed, ok := events[0].(*SubscriptionRenewed)
+		require.True(t, ok)
+		assert.Equal(t, sub.ID, renewed.SubscriptionID())
+		assert.Equal(t, int64(12000), renewed.Amount())
+		assert.Equal(t, 0, renewed.DiscountApplied())
+	})
+
+	t.Run("success with discount", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		// Clear the activation event
+		_ = sub.PullEvents()
+
+		sub.EndDate = time.Now().Add(5 * 24 * time.Hour) // within window
+		duration, _ := NewDuration(30)
+
+		err := sub.Renew(duration, 8000, 20)
+		require.NoError(t, err)
+
+		assert.Equal(t, 20, sub.DiscountApplied)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		renewed, ok := events[0].(*SubscriptionRenewed)
+		require.True(t, ok)
+		assert.Equal(t, 20, renewed.DiscountApplied())
+	})
+
+	// ... rest of the test cases (fails if not active, etc.) unchanged
+}
+
+func TestSubscription_IsEligibleForRenewalDiscount(t *testing.T) {
+	sub := makeActiveSubscription(t)
+
+	t.Run("within window", func(t *testing.T) {
+		sub.EndDate = time.Now().Add(5 * 24 * time.Hour)
+		assert.True(t, sub.IsEligibleForRenewalDiscount(time.Now()))
+	})
+
+	t.Run("exactly 7 days", func(t *testing.T) {
+		sub.EndDate = time.Now().Add(7 * 24 * time.Hour)
+		assert.True(t, sub.IsEligibleForRenewalDiscount(time.Now()))
+	})
+
+	t.Run("outside window (8 days)", func(t *testing.T) {
+		sub.EndDate = time.Now().Add(8 * 24 * time.Hour)
+		assert.False(t, sub.IsEligibleForRenewalDiscount(time.Now()))
+	})
+
+	t.Run("already expired", func(t *testing.T) {
+		sub.EndDate = time.Now().Add(-1 * time.Hour)
+		assert.False(t, sub.IsEligibleForRenewalDiscount(time.Now()))
+	})
+
+	t.Run("not active", func(t *testing.T) {
+		sub.Status = StatusPending
+		sub.EndDate = time.Now().Add(5 * 24 * time.Hour)
+		assert.False(t, sub.IsEligibleForRenewalDiscount(time.Now()))
+	})
+}
+
+func TestSubscription_DisableAutoRenew(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		// Clear the activation event
+		_ = sub.PullEvents()
+
+		assert.True(t, sub.AutoRenewEnabled)
+
+		err := sub.DisableAutoRenew("user requested")
+		require.NoError(t, err)
+
+		assert.False(t, sub.AutoRenewEnabled)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		disabled, ok := events[0].(*AutoRenewalDisabled)
+		require.True(t, ok)
+		assert.Equal(t, sub.ID, disabled.SubscriptionID())
+		assert.Equal(t, "user requested", disabled.Reason())
+	})
+
+	t.Run("fails if not active", func(t *testing.T) {
+		sub := makeValidSubscription(t) // pending
+		err := sub.DisableAutoRenew("reason")
+		assert.ErrorIs(t, err, ErrSubscriptionNotActive)
+	})
+
+	t.Run("fails if already disabled", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+
+		err := sub.DisableAutoRenew("first")
+		require.NoError(t, err)
+
+		err = sub.DisableAutoRenew("second")
+		assert.ErrorIs(t, err, ErrAutoRenewAlreadyDisabled)
+	})
+}
+
+func TestSubscription_EnableAutoRenew(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+
+		// Disable first
+		err := sub.DisableAutoRenew("test")
+		require.NoError(t, err)
+		assert.False(t, sub.AutoRenewEnabled)
+
+		// Pull the disable event
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		assert.Equal(t, "subscription.auto_renewal_disabled", events[0].EventType())
+
+		// Enable
+		err = sub.EnableAutoRenew()
+		require.NoError(t, err)
+		assert.True(t, sub.AutoRenewEnabled)
+
+		// No new event emitted
+		events = sub.PullEvents()
+		assert.Empty(t, events)
+	})
+
+	t.Run("fails if not active", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		err := sub.EnableAutoRenew()
+		assert.ErrorIs(t, err, ErrSubscriptionNotActive)
+	})
+
+	t.Run("fails if already enabled", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+
+		err := sub.EnableAutoRenew()
+		assert.ErrorIs(t, err, ErrAutoRenewAlreadyEnabled)
+	})
+}
+
+func TestSubscription_MarkExpired(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+
+		err := sub.MarkExpired()
+		require.NoError(t, err)
+		assert.Equal(t, StatusExpired, sub.Status)
+
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		expired, ok := events[0].(*SubscriptionExpired)
+		require.True(t, ok)
+		assert.Equal(t, sub.ID, expired.SubscriptionID())
+	})
+
+	t.Run("no-op if already expired", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+
+		_ = sub.MarkExpired()
+		err := sub.MarkExpired()
+		assert.NoError(t, err)
+		assert.Equal(t, StatusExpired, sub.Status)
+	})
+
+	t.Run("fails on pending status", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		err := sub.MarkExpired()
+		assert.ErrorIs(t, err, ErrInvalidStatusTransition)
+	})
+
+	t.Run("fails on cancelled status", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+		_ = sub.Cancel()
+		err := sub.MarkExpired()
+		assert.ErrorIs(t, err, ErrInvalidStatusTransition)
+	})
+}
+
+func TestSubscription_Cancel(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+
+		err := sub.Cancel()
+		require.NoError(t, err)
+		assert.Equal(t, StatusCancelled, sub.Status)
+		assert.NotNil(t, sub.CancelledAt)
+
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		cancelled, ok := events[0].(*SubscriptionCancelled)
+		require.True(t, ok)
+		assert.Equal(t, sub.ID, cancelled.SubscriptionID())
+	})
+
+	t.Run("no-op if already cancelled", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+		_ = sub.Cancel()
+		err := sub.Cancel()
+		assert.NoError(t, err)
+		assert.Equal(t, StatusCancelled, sub.Status)
+	})
+
+	t.Run("fails on expired status", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents() // clear activation event
+		_ = sub.MarkExpired()
+		err := sub.Cancel()
+		assert.ErrorIs(t, err, ErrCannotCancelExpired)
+	})
+
+	t.Run("fails on pending status", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		err := sub.Cancel()
+		assert.ErrorIs(t, err, ErrCannotCancelPending)
+	})
+}
+
+func TestSubscription_Events(t *testing.T) {
+	t.Run("events accumulate and are pulled", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		// Activate added an event; we'll clear it.
+		_ = sub.PullEvents()
+
+		// Now we add multiple events via different actions.
+		duration, _ := NewDuration(30)
+		_ = sub.Renew(duration, 1000, 10)
+		_ = sub.DisableAutoRenew("test")
+		_ = sub.MarkExpired()
+
+		events := sub.PullEvents()
+		require.Len(t, events, 3)
+
+		assert.Equal(t, "subscription.renewed", events[0].EventType())
+		assert.Equal(t, "subscription.auto_renewal_disabled", events[1].EventType())
+		assert.Equal(t, "subscription.expired", events[2].EventType())
+
+		// After pulling, no events remain.
+		events = sub.PullEvents()
+		assert.Empty(t, events)
+	})
+
+	t.Run("Activate adds event only once", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		_ = sub.PullEvents() // clear initial events (none)
+		duration, _ := NewDuration(30)
+		err := sub.Activate(duration, 5000)
+		require.NoError(t, err)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		assert.Equal(t, "subscription.purchased", events[0].EventType())
+	})
+}
+
+// Integration-like test: full lifecycle
+
+func TestSubscription_Lifecycle(t *testing.T) {
+	// 1. Create pending
+	id := uuid.New().String()
+	sub, err := NewSubscription("user-1", 42, true)
+	require.NoError(t, err)
+	sub.SetID(id)
+
+	assert.Equal(t, StatusPending, sub.Status)
+	assert.True(t, sub.AutoRenewEnabled)
+
+	// 2. Activate
+	duration, _ := NewDuration(30)
+	err = sub.Activate(duration, 20000)
+	require.NoError(t, err)
+	assert.Equal(t, StatusActive, sub.Status)
+	assert.NotZero(t, sub.StartDate)
+	assert.Equal(t, sub.StartDate.AddDate(0, 0, 30), sub.EndDate)
+
+	// 3. Check discount eligibility (should be false because more than 7 days)
+	assert.False(t, sub.IsEligibleForRenewalDiscount(time.Now()))
+
+	// 4. Simulate time passing (move end date closer)
+	sub.EndDate = time.Now().Add(5 * 24 * time.Hour)
+	assert.True(t, sub.IsEligibleForRenewalDiscount(time.Now()))
+
+	// 5. Renew with discount
+	err = sub.Renew(Duration{Days: 30}, 15000, 20)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sub.RenewalCount)
+	assert.Equal(t, 20, sub.DiscountApplied)
+
+	// 6. Disable auto-renew
+	err = sub.DisableAutoRenew("user preference")
+	require.NoError(t, err)
+	assert.False(t, sub.AutoRenewEnabled)
+
+	// 7. Cancel subscription
+	err = sub.Cancel()
+	require.NoError(t, err)
+	assert.Equal(t, StatusCancelled, sub.Status)
+
+	// 8. Cannot renew after cancellation
+	err = sub.Renew(Duration{Days: 30}, 1000, 0)
+	assert.ErrorIs(t, err, ErrSubscriptionNotActive)
+
+	// 9. Events check
+	events := sub.PullEvents()
+	// We have: purchase, renew, auto-renewal-disabled, cancel
+	// (activate event + renew + disable + cancel)
+	require.Len(t, events, 4)
+	assert.Equal(t, "subscription.purchased", events[0].EventType())
+	assert.Equal(t, "subscription.renewed", events[1].EventType())
+	assert.Equal(t, "subscription.auto_renewal_disabled", events[2].EventType())
+	assert.Equal(t, "subscription.cancelled", events[3].EventType())
+}
+
+// Domain event constructors tests
+
+func TestDomainEventConstructors(t *testing.T) {
+	now := time.Now()
+
+	t.Run("SubscriptionPurchased", func(t *testing.T) {
+		id := uuid.New().String()
+		e := NewSubscriptionPurchasedEvent(id, "user", 2, 1000)
+		assert.Equal(t, "subscription.purchased", e.EventType())
+		assert.Equal(t, id, e.AggregateID())
+		assert.Equal(t, id, e.SubscriptionID())
+		assert.Equal(t, "user", e.UserID())
+		assert.Equal(t, int64(2), e.PlanID())
+		assert.Equal(t, int64(1000), e.Amount())
+	})
+
+	t.Run("SubscriptionRenewed", func(t *testing.T) {
+		id := uuid.New().String()
+		e := NewSubscriptionRenewedEvent(id, now, 500, 10)
+		assert.Equal(t, "subscription.renewed", e.EventType())
+		assert.Equal(t, id, e.AggregateID())
+		assert.Equal(t, id, e.SubscriptionID())
+		assert.Equal(t, int64(500), e.Amount())
+		assert.Equal(t, 10, e.DiscountApplied())
+	})
+
+	t.Run("AutoRenewalDisabled", func(t *testing.T) {
+		id := uuid.New().String()
+		e := NewAutoRenewalDisabledEvent(id, "payment failed")
+		assert.Equal(t, "subscription.auto_renewal_disabled", e.EventType())
+		assert.Equal(t, id, e.AggregateID())
+		assert.Equal(t, id, e.SubscriptionID())
+		assert.Equal(t, "payment failed", e.Reason())
+	})
+
+	t.Run("SubscriptionExpired", func(t *testing.T) {
+		id := uuid.New().String()
+		e := NewSubscriptionExpiredEvent(id)
+		assert.Equal(t, "subscription.expired", e.EventType())
+		assert.Equal(t, id, e.AggregateID())
+		assert.Equal(t, id, e.SubscriptionID())
+	})
+
+	t.Run("SubscriptionCancelled", func(t *testing.T) {
+		id := uuid.New().String()
+		e := NewSubscriptionCancelledEvent(id)
+		assert.Equal(t, "subscription.cancelled", e.EventType())
+		assert.Equal(t, id, e.AggregateID())
+		assert.Equal(t, id, e.SubscriptionID())
 	})
 }

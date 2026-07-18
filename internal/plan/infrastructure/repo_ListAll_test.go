@@ -1,4 +1,3 @@
-// internal/plan/infrastructure/repo_ListAll_test.go
 package infrastructure
 
 import (

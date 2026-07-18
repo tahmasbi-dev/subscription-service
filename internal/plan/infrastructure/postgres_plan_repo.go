@@ -27,6 +27,9 @@ func (p *PlanRepository) Save(ctx context.Context, tx pgx.Tx, plan *domain.Plan)
 	}
 	createdBy := postgres.ToUUIDStr(createdByID)
 
+	// preserve the domain events
+	events := plan.PullEvents()
+
 	qtx := p.queries.WithTx(tx)
 	newPlan, err := qtx.CreatePlan(ctx, postgres.CreatePlanParams{
 		Column1:          plan.ID,
@@ -49,11 +52,16 @@ func (p *PlanRepository) Save(ctx context.Context, tx pgx.Tx, plan *domain.Plan)
 	if err != nil {
 		return nil, p.mapError(err)
 	}
+
 	updatedPlan, err := p.ToDomain(newPlan)
 	if err != nil {
 		return nil, p.mapError(err)
 	}
-	updatedPlan.Events = plan.Events
+
+	// repopulate the events
+	for _, event := range events {
+		updatedPlan.AddEvent(event)
+	}
 
 	return updatedPlan, nil
 }

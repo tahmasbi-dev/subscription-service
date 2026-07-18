@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"subscription-service/internal/plan/domain"
 	"subscription-service/pkg/logger"
 )
@@ -30,6 +31,9 @@ func (h *GetPlanByTitleHandler) Handle(ctx context.Context, cmd GetPlanByTitleCo
 	})
 
 	log.Info("getting plan by title")
+
+	cmd.Title = strings.TrimSpace(cmd.Title)
+	cmd.Title = strings.ToLower(cmd.Title)
 
 	plan, err := h.repo.GetByTitle(ctx, cmd.Title)
 	if err != nil {

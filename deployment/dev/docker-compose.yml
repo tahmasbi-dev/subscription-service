@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: quanta-postgres
+    environment:
+      TZ: UTC
+      POSTGRES_USER: subuser
+      POSTGRES_PASSWORD: subpassword
+      POSTGRES_DB: sub_db
+    ports:
+      - "5432:5432"   # optional, for direct admin access
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U subuser"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # PgBouncer – connection pooler
+  # Redis
+#  redis:
+#    image: redis:7-alpine
+#    container_name: quanta-redis
+#    command: redis-server --appendonly yes
+#    ports:
+#      - "6379:6379"
+#    volumes:
+#      - redis_data:/data
+#    healthcheck:
+#      test: ["CMD", "redis-cli", "ping"]
+#      interval: 5s
+#      timeout: 5s
+#      retries: 5
+
+  # Migrations – connect directly to PostgreSQL (not via PgBouncer)
+#  migrate-up:
+#    image: migrate/migrate:v4.17.0
+#    container_name: quanta-migrate-up
+#    command:
+#      - "-path"
+#      - "/migrations"
+#      - "-database"
+#      - "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=${POSTGRES_SSLMODE}"
+#      - "up"
+#    volumes:
+#      - ./migrations:/migrations
+#    depends_on:
+#      postgres:
+#        condition: service_healthy
+#    restart: "no"
+
+volumes:
+  postgres_data:
+#  redis_data:

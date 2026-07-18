@@ -4,12 +4,17 @@ import (
 	"context"
 	"log"
 
+	"github.com/joho/godotenv"
 	"go.uber.org/fx"
 
 	"subscription-service/internal/fxmodule"
 )
 
 func main() {
+	if err := godotenv.Load(); err != nil {
+		log.Println("No .env file found, using system environment variables")
+	}
+
 	app := fx.New(
 		fxmodule.AllModules,
 		fx.Invoke(func() {}),

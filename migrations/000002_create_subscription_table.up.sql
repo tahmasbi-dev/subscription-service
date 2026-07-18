@@ -1,9 +1,12 @@
+-- Enable UUID extension
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
 -- =========================================================================
 -- Subscription Table – User subscriptions (purchased & managed)
 -- =========================================================================
 CREATE TABLE IF NOT EXISTS subscription (
-                                            id                 BIGSERIAL PRIMARY KEY,
-                                            user_id            VARCHAR(100) NOT NULL,
+    id                 UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id            VARCHAR(100) NOT NULL,
     plan_id            BIGINT       NOT NULL REFERENCES plan(id),
     status             VARCHAR(20)  NOT NULL,
     start_date         TIMESTAMPTZ,
@@ -30,9 +33,13 @@ CREATE TABLE IF NOT EXISTS subscription (
     );
 
 -- Indexes for performance
+CREATE INDEX idx_subscription_user_status ON subscription (user_id, status);
 CREATE INDEX idx_subscription_user_id ON subscription (user_id);
 CREATE INDEX idx_subscription_status ON subscription (status);
 CREATE INDEX idx_subscription_end_date ON subscription (end_date);
 CREATE INDEX idx_subscription_user_active ON subscription (user_id) WHERE status = 'active';
 CREATE INDEX idx_subscription_auto_renew ON subscription (end_date, auto_renew_enabled)
     WHERE status = 'active' AND auto_renew_enabled = true;
+CREATE UNIQUE INDEX idx_subscription_one_active_per_user
+    ON subscription (user_id)
+    WHERE status = 'active';

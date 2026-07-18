@@ -17,8 +17,8 @@ func AuthMiddleware() fiber.Handler {
 				"code":    "UNAUTHORIZED",
 				"message": "missing user ID",
 			})
-		}
 
+		}
 		// Get roles from header (comma-separated)
 		rolesHeader := c.Get("X-User-Roles")
 		var roles []string
@@ -29,7 +29,6 @@ func AuthMiddleware() fiber.Handler {
 				roles[i] = strings.TrimSpace(roles[i])
 			}
 		}
-
 		// Store in Fiber locals for later retrieval in handlers.
 		c.Locals("user_id", userID)
 		c.Locals("user_roles", roles)

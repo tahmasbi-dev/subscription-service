@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"subscription-service/pkg/logger"
 	"time"
 
@@ -54,6 +55,9 @@ func (h *CreatePlanHandler) Handle(ctx context.Context, cmd CreatePlanCommand) (
 		"use_case": "CreatePlan",
 		"title":    cmd.Title,
 	})
+
+	cmd.Title = strings.TrimSpace(cmd.Title)
+	cmd.Title = strings.ToLower(cmd.Title)
 
 	// validate and build aggregate
 	planType, err := domain.ParsePlanType(cmd.Type)

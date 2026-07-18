@@ -5,14 +5,14 @@ import (
 	"time"
 )
 
-// DomainEvent is the base interface for all domain Events.
+// DomainEvent is the base interface for all domain events.
 type DomainEvent interface {
 	EventType() string
 	AggregateID() string
 	OccurredAt() time.Time
 }
 
-// BaseEvent provides common fields for all domain Events.
+// BaseEvent provides common fields for all domain events.
 type BaseEvent struct {
 	occurredAt time.Time
 }
