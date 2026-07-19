@@ -30,7 +30,7 @@ func SetupPostgres(t *testing.T) (*pgxpool.Pool, func()) {
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("postgres"),
 		testcontainers.WithEnv(map[string]string{
-			"TZ": "UTC", // <-- Add this
+			"TZ": "UTC",
 		}),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").

@@ -1,27 +1,30 @@
 package fxmodule
 
 import (
+	"subscription-service/internal/common/outbox"
+
 	"go.uber.org/fx"
 
 	"subscription-service/internal/infrastructure/postgres"
-	"subscription-service/internal/plan/infrastructure"
+	planInfra "subscription-service/internal/plan/infrastructure"
+	subInfra "subscription-service/internal/subscription/infrastructure"
 )
 
 // RepositoriesResult defines the outputs of the repositories module.
 type RepositoriesResult struct {
 	fx.Out
 
-	PlanRepo *infrastructure.PlanRepository
-	// SubRepo     *subInfra.SubscriptionRepository
-	// OutboxRepo  *outbox.OutboxRepository
+	PlanRepo   *planInfra.PlanRepository
+	SubRepo    *subInfra.SubscriptionRepo
+	OutboxRepo *outbox.OutboxRepository
 }
 
 // ProvideRepositories creates all repository implementations.
 func ProvideRepositories(queries *postgres.Queries) RepositoriesResult {
 	return RepositoriesResult{
-		PlanRepo: infrastructure.NewPlanRepository(queries),
-		// SubRepo:     subInfra.NewSubscriptionRepository(queries),
-		// OutboxRepo:  outbox.NewOutboxRepository(queries),
+		PlanRepo:   planInfra.NewPlanRepository(queries),
+		SubRepo:    subInfra.NewSubscriptionRepo(queries),
+		OutboxRepo: outbox.NewOutboxRepository(queries),
 	}
 }
 

@@ -1,7 +1,5 @@
 package domain
 
-import "fmt"
-
 type SubscriptionStatus string
 
 const (
@@ -29,7 +27,7 @@ func (s SubscriptionStatus) String() string {
 func ParseSubscriptionStatus(value string) (SubscriptionStatus, error) {
 	s := SubscriptionStatus(value)
 	if !s.IsValid() {
-		return "", fmt.Errorf("invalid subscription status: %q", value)
+		return "", ErrInvalidSubscriptionStatus
 	}
 	return s, nil
 }

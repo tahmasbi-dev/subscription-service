@@ -7,7 +7,8 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"strings"
-	"subscription-service/internal/subscription/infrastructure"
+	subInfra "subscription-service/internal/subscription/infrastructure"
+	"subscription-service/pkg/logger"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -43,9 +44,15 @@ func newTestApp(t *testing.T) *testApp {
 	pool, _ := testutil.SetupPostgres(t)
 	queries := postgres.New(pool)
 	planRepo := planInfra.NewPlanRepository(queries)
+	subRepo := subInfra.NewSubscriptionRepo(queries)
 	outboxRepo := outbox.NewOutboxRepository(queries)
 	txStarter := database.NewPoolTxStarter(pool)
-
+	planReader := subInfra.NewPlanReaderAdapter(planRepo)
+	subOutbox := subInfra.NewOutboxAdapter(outboxRepo)
+	poolTxStarter := database.NewPoolTxStarter(pool)
+	log := logger.New(logger.Config{
+		Level: "info",
+	})
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	outboxAdapter := planInfra.NewOutboxAdapter(outboxRepo)
 
@@ -56,6 +63,13 @@ func newTestApp(t *testing.T) *testApp {
 	listHandler := planApp.NewListPlansHandler(planRepo, discardLogger)
 	getByTitleHandler := planApp.NewGetPlanByTitleHandler(planRepo, discardLogger)
 	restoreHandler := planApp.NewRestorePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
+
+	adminCreateHandler := subApp.NewAdminCreateSubscriptionHandler(planReader, subRepo, subOutbox, poolTxStarter, log)
+	adminGetHandler := subApp.NewAdminGetSubscriptionHandler(planReader, subRepo, log)
+	adminListHandler := subApp.NewAdminListSubscriptionsHandler(subRepo, log)
+	adminUpdateHandler := subApp.NewAdminUpdateSubscriptionHandler(planReader, subRepo, log, subOutbox, poolTxStarter)
+	adminCancelHandler := subApp.NewAdminCancelSubscriptionHandler(subRepo, subOutbox, poolTxStarter, log)
+	adminExtendHandler := subApp.NewAdminExtendSubscriptionHandler(subRepo, subOutbox, poolTxStarter, log)
 
 	planHTTP := planInterfaces.NewHTTPHandler(
 		createHandler,
@@ -69,9 +83,8 @@ func newTestApp(t *testing.T) *testApp {
 	)
 
 	// Subscription handlers
-	planReader := infrastructure.NewPlanReaderAdapter(planRepo)
 	subListPlansHandler := subApp.NewListPlansHandler(planReader, discardLogger)
-	subHTTP := subInterfaces.NewHTTPHandler(subListPlansHandler)
+	subHTTP := subInterfaces.NewHTTPHandler(subListPlansHandler, adminCreateHandler, adminGetHandler, adminListHandler, adminUpdateHandler, adminCancelHandler, adminExtendHandler)
 
 	app := fiber.New()
 	// Middleware to inject user_id and user_roles from headers.

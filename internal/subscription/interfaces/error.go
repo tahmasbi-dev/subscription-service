@@ -18,10 +18,38 @@ func (h *HTTPHandler) handleError(c fiber.Ctx, err error) error {
 	message := "خطای سیستمی رخ داده است. لطفاً شکیبایی کنید"
 
 	switch {
+	case errors.Is(err, domain.ErrInvalidEndDate):
+		status = fiber.StatusBadRequest
+		code = appError.ErrInvalidEndDate
+		message = "تاریخ انقضا نمیتواند قبل تر از تاریخ ایجاد باشد."
+	case errors.Is(err, domain.ErrPlanNotFound):
+		status = fiber.StatusNotFound
+		code = appError.ErrPlanNotFound
+		message = "پکیج مورد نظر یافت نشد"
+	case errors.Is(err, domain.ErrInvalidInput):
+		status = fiber.StatusBadRequest
+		code = appError.ErrInvalidInput
+		message = "ورودی نامعتبر است"
 	case errors.Is(err, domain.ErrInvalidUserID):
 		status = fiber.StatusBadRequest
 		code = appError.ErrInvalidUserID
 		message = "شناسه کاربر نامعتبر است"
+	case errors.Is(err, domain.ErrInvalidPlanID):
+		status = fiber.StatusBadRequest
+		code = appError.ErrInvalidPlanID
+		message = "شناسه پکیج نامعتبر است"
+	case errors.Is(err, domain.ErrPlanInactive):
+		status = fiber.StatusBadRequest
+		code = appError.ErrPlanInactiveOrDeleted
+		message = "پکیچ نامعتبر یا غیر فعال است."
+	case errors.Is(err, domain.ErrInvalidSubscriptionID):
+		status = fiber.StatusBadRequest
+		code = appError.ErrInvalidSubscriptionID
+		message = "شناسه اشتراک نامعتبر است"
+	case errors.Is(err, domain.ErrInvalidSubscriptionStatus):
+		status = fiber.StatusBadRequest
+		code = appError.ErrInvalidSubscriptionStatus
+		message = "وضعیت اشتراک نامعتبر است"
 	case errors.Is(err, domain.ErrUnthorized):
 		status = fiber.StatusForbidden
 		code = appError.ErrUnauthorized

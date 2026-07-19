@@ -124,3 +124,124 @@ func NewSubscriptionCancelledEvent(subscriptionID string) *SubscriptionCancelled
 func (e *SubscriptionCancelled) EventType() string      { return "subscription.cancelled" }
 func (e *SubscriptionCancelled) AggregateID() string    { return fmt.Sprintf("%s", e.subscriptionID) }
 func (e *SubscriptionCancelled) SubscriptionID() string { return e.subscriptionID }
+
+// SubscriptionAdminCreated is emitted when an admin creates a subscription for a user.
+type SubscriptionAdminCreated struct {
+	BaseEvent
+	subscriptionID  string
+	userID          string
+	planID          int64
+	amount          int64
+	discountApplied int
+}
+
+// NewSubscriptionAdminCreatedEvent creates a new SubscriptionAdminCreated event.
+func NewSubscriptionAdminCreatedEvent(subscriptionID, userID string, planID int64, amount int64, discountApplied int) *SubscriptionAdminCreated {
+	return &SubscriptionAdminCreated{
+		BaseEvent:       BaseEvent{occurredAt: time.Now()},
+		subscriptionID:  subscriptionID,
+		userID:          userID,
+		planID:          planID,
+		amount:          amount,
+		discountApplied: discountApplied,
+	}
+}
+
+func (e *SubscriptionAdminCreated) EventType() string {
+	return "subscription.admin_created"
+}
+
+func (e *SubscriptionAdminCreated) AggregateID() string {
+	return e.subscriptionID
+}
+
+func (e *SubscriptionAdminCreated) SubscriptionID() string {
+	return e.subscriptionID
+}
+
+func (e *SubscriptionAdminCreated) UserID() string {
+	return e.userID
+}
+
+func (e *SubscriptionAdminCreated) PlanID() int64 {
+	return e.planID
+}
+
+func (e *SubscriptionAdminCreated) Amount() int64 {
+	return e.amount
+}
+
+func (e *SubscriptionAdminCreated) DiscountApplied() int {
+	return e.discountApplied
+}
+
+// SubscriptionExtended is emitted when an admin extends a subscription's end date.
+type SubscriptionExtended struct {
+	BaseEvent
+	subscriptionID string
+	days           int
+	updatedBy      string
+}
+
+// NewSubscriptionExtendedEvent creates a new SubscriptionExtended event.
+func NewSubscriptionExtendedEvent(subscriptionID string, days int, updatedBy string) *SubscriptionExtended {
+	return &SubscriptionExtended{
+		BaseEvent:      BaseEvent{occurredAt: time.Now()},
+		subscriptionID: subscriptionID,
+		days:           days,
+		updatedBy:      updatedBy,
+	}
+}
+
+func (e *SubscriptionExtended) EventType() string {
+	return "subscription.extended"
+}
+
+func (e *SubscriptionExtended) AggregateID() string {
+	return e.subscriptionID
+}
+
+func (e *SubscriptionExtended) SubscriptionID() string {
+	return e.subscriptionID
+}
+
+func (e *SubscriptionExtended) Days() int {
+	return e.days
+}
+
+func (e *SubscriptionExtended) UpdatedBy() string {
+	return e.updatedBy
+}
+
+// SubscriptionAdminUpdated is a generic event emitted when an admin updates any
+// field of a subscription (plan, dates, payment, auto-renew, etc.).
+type SubscriptionAdminUpdated struct {
+	BaseEvent
+	subscriptionID string
+	updatedBy      string
+}
+
+// NewSubscriptionAdminUpdatedEvent creates a new SubscriptionAdminUpdated event.
+func NewSubscriptionAdminUpdatedEvent(subscriptionID, updatedBy string) *SubscriptionAdminUpdated {
+	return &SubscriptionAdminUpdated{
+		BaseEvent:      BaseEvent{occurredAt: time.Now()},
+		subscriptionID: subscriptionID,
+		updatedBy:      updatedBy,
+	}
+}
+
+func (e *SubscriptionAdminUpdated) EventType() string {
+	return "subscription.admin_updated"
+}
+
+func (e *SubscriptionAdminUpdated) AggregateID() string {
+	return e.subscriptionID
+}
+
+func (e *SubscriptionAdminUpdated) SubscriptionID() string {
+	return e.subscriptionID
+}
+
+func (e *SubscriptionAdminUpdated) UpdatedBy() string {
+	return e.updatedBy
+}

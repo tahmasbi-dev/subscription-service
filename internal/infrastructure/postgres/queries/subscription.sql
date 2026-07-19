@@ -104,3 +104,26 @@ WHERE status = 'active'
   AND auto_renew_enabled = true
   AND end_date <= (CURRENT_TIMESTAMP + INTERVAL '24 hours')
 ORDER BY end_date ASC;
+
+-- name: CountSubscriptionsWithFilters :one
+SELECT COUNT(*) AS total
+FROM subscription
+WHERE deleted_at IS NULL
+  AND (CASE WHEN $1::text = '' THEN true ELSE user_id = $1 END)
+  AND (CASE WHEN $2::text = '' THEN true ELSE status = $2 END)
+  AND (CASE WHEN $3::bigint = 0 THEN true ELSE plan_id = $3 END);
+
+-- name: ListSubscriptionsWithFilters :many
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
+FROM subscription
+WHERE deleted_at IS NULL
+  AND (CASE WHEN $1::text = '' THEN true ELSE user_id = $1 END)
+  AND (CASE WHEN $2::text = '' THEN true ELSE status = $2 END)
+  AND (CASE WHEN $3::bigint = 0 THEN true ELSE plan_id = $3 END)
+ORDER BY created_at DESC
+    LIMIT $4 OFFSET $5;

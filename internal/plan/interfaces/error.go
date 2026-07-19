@@ -80,62 +80,6 @@ func (h *HTTPHandler) handleError(c fiber.Ctx, err error) error {
 		code = appError.ErrInvalidPlanTyPE
 		message = "نوع پکیج نامعتبر است"
 
-	// Subscription domain errors (might be used later)
-	//case errors.Is(err, domain.ErrSubscriptionNotFound):
-	//	status = fiber.StatusNotFound
-	//	code = "SUBSCRIPTION_NOT_FOUND"
-	//	message = "اشتراک یافت نشد"
-	//case errors.Is(err, domain.ErrSubscriptionAlreadyActive):
-	//	status = fiber.StatusConflict
-	//	code = "ACTIVE_SUBSCRIPTION_EXISTS"
-	//	message = "شما قبلاً یک اشتراک فعال دارید"
-	//case errors.Is(err, domain.ErrSubscriptionNotActive):
-	//	status = fiber.StatusBadRequest
-	//	code = "SUBSCRIPTION_NOT_ACTIVE"
-	//	message = "اشتراک فعال نیست"
-	//case errors.Is(err, domain.ErrCannotRenewExpired):
-	//	status = fiber.StatusBadRequest
-	//	code = "CANNOT_RENEW_EXPIRED"
-	//	message = "امکان تمدید اشتراک منقضی شده وجود ندارد"
-	//case errors.Is(err, domain.ErrNotInRenewalWindow):
-	//	status = fiber.StatusBadRequest
-	//	code = "NOT_IN_RENEWAL_WINDOW"
-	//	message = "تخفیف تمدید فقط در ۷ روز آخر اعتبار اشتراک قابل اعمال است"
-	//case errors.Is(err, domain.ErrAutoRenewAlreadyDisabled):
-	//	status = fiber.StatusBadRequest
-	//	code = "AUTO_RENEW_ALREADY_DISABLED"
-	//	message = "تمدید خودکار شما قبلاً غیرفعال است"
-	//case errors.Is(err, domain.ErrAutoRenewAlreadyEnabled):
-	//	status = fiber.StatusBadRequest
-	//	code = "AUTO_RENEW_ALREADY_ENABLED"
-	//	message = "تمدید خودکار شما قبلاً فعال است"
-	//
-	//// Application/service errors
-	//case errors.Is(err, domain.ErrNoPlanAvailable):
-	//	status = fiber.StatusNotFound
-	//	code = "NO_PLAN_AVAILABLE"
-	//	message = "در حال حاضر هیچ پکیج حق عضویتی برای نقش شما تعریف نشده است"
-	//case errors.Is(err, domain.ErrPlanInactive):
-	//	status = fiber.StatusBadRequest
-	//	code = "PLAN_INACTIVE"
-	//	message = "پکیج غیرفعال است و قابل خرید نمی‌باشد"
-	//case errors.Is(err, domain.ErrPaymentGatewayUnavailable):
-	//	status = fiber.StatusServiceUnavailable
-	//	code = "PAYMENT_GATEWAY_UNAVAILABLE"
-	//	message = "درگاه پرداخت در حال حاضر در دسترس نیست"
-	//case errors.Is(err, domain.ErrPaymentFailed):
-	//	status = fiber.StatusBadRequest
-	//	code = "PAYMENT_FAILED"
-	//	message = "پرداخت ناموفق بود"
-	//case errors.Is(err, domain.ErrUnauthorized):
-	//	status = fiber.StatusUnauthorized
-	//	code = "UNAUTHORIZED"
-	//	message = "شما مجاز به انجام این عملیات نیستید"
-	//case errors.Is(err, domain.ErrForbidden):
-	//	status = fiber.StatusForbidden
-	//	code = "FORBIDDEN"
-	//	message = "دسترسی غیرمجاز"
-
 	// Input/validation errors
 	case errors.Is(err, domain.ErrInvalidInput):
 		status = fiber.StatusBadRequest

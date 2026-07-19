@@ -158,7 +158,7 @@ func (p *Plan) Update(
 	p.AutoRenewDefault = autoRenewDefault
 	p.Description = strings.TrimSpace(description)
 	p.UpdatedAt = time.Now()
-	p.UpdatedBy = updatedBy // <-- ADD THIS
+	p.UpdatedBy = updatedBy
 
 	p.AddEvent(NewPlanUpdatedEvent(p.ID, updatedBy))
 

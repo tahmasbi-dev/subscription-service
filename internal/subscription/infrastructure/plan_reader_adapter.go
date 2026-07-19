@@ -12,6 +12,25 @@ type PlanReaderAdapter struct {
 	planRepo domain.Repository // This is the plan domain repository
 }
 
+func (a *PlanReaderAdapter) GetByID(ctx context.Context, id int64) (*PlanView, error) {
+	plan, err := a.planRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &PlanView{
+		ID:               plan.ID,
+		Title:            plan.Title,
+		Type:             plan.Type.String(),
+		PriceAmount:      plan.Price.Amount(),
+		Currency:         plan.Price.Currency(),
+		AllowedRoles:     plan.AllowedRoles,
+		RenewalDiscount:  plan.RenewalDiscount.Int(),
+		AutoRenewDefault: plan.AutoRenewDefault,
+		Description:      plan.Description,
+		IsActive:         plan.IsActive,
+	}, nil
+}
+
 func NewPlanReaderAdapter(planRepo domain.Repository) *PlanReaderAdapter {
 	return &PlanReaderAdapter{planRepo: planRepo}
 }
@@ -34,6 +53,7 @@ func (a *PlanReaderAdapter) ListByRoles(ctx context.Context, roles []string) ([]
 			RenewalDiscount:  p.RenewalDiscount.Int(),
 			AutoRenewDefault: p.AutoRenewDefault,
 			Description:      p.Description,
+			IsActive:         p.IsActive,
 		}
 	}
 	return views, nil
@@ -51,4 +71,5 @@ type PlanView struct {
 	RenewalDiscount  int
 	AutoRenewDefault bool
 	Description      string
+	IsActive         bool
 }

@@ -218,3 +218,221 @@ func TestSubscriptionRepo_ListByStatusAndEndDate(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestSubscriptionRepo_ListSubscriptions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	ctx := context.Background()
+	pool, cleanup := testutil.SetupPostgres(t)
+	defer cleanup()
+
+	queries := postgres.New(pool)
+	planRepo := planInfra.NewPlanRepository(queries)
+	subRepo := NewSubscriptionRepo(queries)
+
+	// Helper: create a plan.
+	createPlan := func(title string) int64 {
+		price, _ := planDomain.NewMoney(1000, "IRR")
+		discount, _ := planDomain.NewDiscountPercent(5)
+		roles := []string{"customer"}
+		plan, err := planDomain.NewPlan(title, planDomain.PlanTypeMonthly, price, roles, discount, true, "desc", uuid.NewString())
+		require.NoError(t, err)
+
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		defer tx.Rollback(ctx)
+
+		saved, err := planRepo.Save(ctx, tx, plan)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+		return saved.ID
+	}
+
+	// Helper: create a pending subscription.
+	createPendingSub := func(userID string, planID int64, autoRenew bool) *subDomain.Subscription {
+		sub, err := subDomain.NewSubscription(userID, planID, autoRenew)
+		require.NoError(t, err)
+		return sub
+	}
+
+	// Helper: create an active subscription.
+	createActiveSub := func(userID string, planID int64, autoRenew bool, durationDays int) *subDomain.Subscription {
+		sub := createPendingSub(userID, planID, autoRenew)
+		duration, err := subDomain.NewDuration(durationDays)
+		require.NoError(t, err)
+		err = sub.Activate(duration, 10000)
+		require.NoError(t, err)
+		return sub
+	}
+
+	// Create a plan.
+	planID := createPlan("Test Plan")
+
+	t.Run("no filters returns all subscriptions", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		// Insert 3 subscriptions with different users/statuses.
+		users := []string{"user-a", "user-b", "user-c"}
+		for i, u := range users {
+			var sub *subDomain.Subscription
+			if i == 0 {
+				sub = createActiveSub(u, planID, true, 30) // active
+			} else if i == 1 {
+				sub = createPendingSub(u, planID, false) // pending
+			} else {
+				sub = createActiveSub(u, planID, false, 30)
+				sub.Cancel() // cancel
+				// Need to set cancelled_at manually? domain does it.
+				_ = sub.Cancel()
+			}
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			_, err = subRepo.Save(ctx, tx, sub)
+			require.NoError(t, err)
+			require.NoError(t, tx.Commit(ctx))
+		}
+
+		filters := subDomain.ListFilters{
+			Limit:  10,
+			Offset: 0,
+		}
+		subs, total, err := subRepo.ListSubscriptions(ctx, filters)
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), total)
+		assert.Len(t, subs, 3)
+	})
+
+	t.Run("filter by user_id", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		user1 := "user-filter1"
+		user2 := "user-filter2"
+
+		sub1 := createActiveSub(user1, planID, true, 30) // active
+		sub2 := createPendingSub(user1, planID, false)   // pending – not active
+		sub3 := createActiveSub(user2, planID, true, 30) // active, different user
+
+		for _, sub := range []*subDomain.Subscription{sub1, sub2, sub3} {
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			_, err = subRepo.Save(ctx, tx, sub)
+			require.NoError(t, err)
+			require.NoError(t, tx.Commit(ctx))
+		}
+
+		filters := subDomain.ListFilters{
+			UserID: user1,
+			Limit:  10,
+			Offset: 0,
+		}
+		subs, total, err := subRepo.ListSubscriptions(ctx, filters)
+		require.NoError(t, err)
+		assert.Equal(t, int64(2), total)
+		assert.Len(t, subs, 2)
+		for _, s := range subs {
+			assert.Equal(t, user1, s.UserID)
+		}
+	})
+
+	t.Run("filter by status", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		// Insert active, pending, cancelled.
+		subActive := createActiveSub("status-active", planID, true, 30)
+		subPending := createPendingSub("status-pending", planID, false)
+		subCancelled := createActiveSub("status-cancelled", planID, false, 30)
+		_ = subCancelled.Cancel()
+
+		for _, sub := range []*subDomain.Subscription{subActive, subPending, subCancelled} {
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			_, err = subRepo.Save(ctx, tx, sub)
+			require.NoError(t, err)
+			require.NoError(t, tx.Commit(ctx))
+		}
+
+		filters := subDomain.ListFilters{
+			Status: subDomain.StatusActive,
+			Limit:  10,
+			Offset: 0,
+		}
+		subs, total, err := subRepo.ListSubscriptions(ctx, filters)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total)
+		assert.Len(t, subs, 1)
+		assert.Equal(t, subDomain.StatusActive, subs[0].Status)
+	})
+
+	t.Run("filter by plan_id", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		// Create two plans.
+		plan1 := createPlan("Plan A")
+		plan2 := createPlan("Plan B")
+
+		sub1 := createActiveSub("plan-user1", plan1, true, 30)
+		sub2 := createActiveSub("plan-user2", plan1, false, 30)
+		sub3 := createActiveSub("plan-user3", plan2, true, 30)
+
+		for _, sub := range []*subDomain.Subscription{sub1, sub2, sub3} {
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			_, err = subRepo.Save(ctx, tx, sub)
+			require.NoError(t, err)
+			require.NoError(t, tx.Commit(ctx))
+		}
+
+		filters := subDomain.ListFilters{
+			PlanID: plan1,
+			Limit:  10,
+			Offset: 0,
+		}
+		subs, total, err := subRepo.ListSubscriptions(ctx, filters)
+		require.NoError(t, err)
+		assert.Equal(t, int64(2), total)
+		assert.Len(t, subs, 2)
+		for _, s := range subs {
+			assert.Equal(t, plan1, s.PlanID)
+		}
+	})
+
+	t.Run("pagination with positive limit", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		sub := createActiveSub("user-zero", planID, true, 30)
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		_, err = subRepo.Save(ctx, tx, sub)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+
+		filters := subDomain.ListFilters{Limit: 1, Offset: 0}
+		subs, total, err := subRepo.ListSubscriptions(ctx, filters)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total)
+		assert.Len(t, subs, 1)
+	})
+
+	t.Run("empty result", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		filters := subDomain.ListFilters{
+			UserID: "non-existent",
+			Limit:  10,
+			Offset: 0,
+		}
+		subs, total, err := subRepo.ListSubscriptions(ctx, filters)
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), total)
+		assert.Empty(t, subs)
+	})
+
+}

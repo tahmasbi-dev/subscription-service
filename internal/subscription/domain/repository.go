@@ -7,6 +7,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type ListFilters struct {
+	UserID string
+	Status SubscriptionStatus
+	PlanID int64
+	Offset int
+	Limit  int
+}
+
 // Repository defines the persistence contract for Subscription aggregates.
 type Repository interface {
 	// Save inserts or updates a subscription.
@@ -30,4 +38,6 @@ type Repository interface {
 
 	// ListAutoRenewDue retrieves active subscriptions with auto-renew enabled that expire within the next 24 hours.
 	ListAutoRenewDue(ctx context.Context) ([]*Subscription, error)
+
+	ListSubscriptions(ctx context.Context, filters ListFilters) ([]*Subscription, int64, error)
 }

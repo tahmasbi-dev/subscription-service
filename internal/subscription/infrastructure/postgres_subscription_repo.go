@@ -177,8 +177,72 @@ func (s *SubscriptionRepo) ListAutoRenewDue(ctx context.Context) ([]*domain.Subs
 	return subs, nil
 }
 
-func NewSubscriptionRepo(queries *postgres.Queries) SubscriptionRepo {
-	return SubscriptionRepo{queries}
+// ListSubscriptions retrieves subscriptions with filters and pagination.
+func (s *SubscriptionRepo) ListSubscriptions(ctx context.Context, filters domain.ListFilters) ([]*domain.Subscription, int64, error) {
+	// Prepare filter values
+	userID := filters.UserID
+	status := ""
+	if filters.Status != "" {
+		status = filters.Status.String()
+	}
+	planID := filters.PlanID
+
+	// Get total count
+	total, err := s.queries.CountSubscriptionsWithFilters(ctx, postgres.CountSubscriptionsWithFiltersParams{
+		Column1: userID,
+		Column2: status,
+		Column3: planID,
+	})
+	if err != nil {
+		return nil, 0, s.mapError(err)
+	}
+
+	// If no results, return empty slice
+	if total == 0 {
+		return []*domain.Subscription{}, 0, nil
+	}
+
+	// Get paginated list
+	dbSubs, err := s.queries.ListSubscriptionsWithFilters(ctx, postgres.ListSubscriptionsWithFiltersParams{
+		Column1: userID,
+		Column2: status,
+		Column3: planID,
+		Limit:   int32(filters.Limit),
+		Offset:  int32(filters.Offset),
+	})
+	if err != nil {
+		return nil, 0, s.mapError(err)
+	}
+
+	subs := make([]*domain.Subscription, 0, len(dbSubs))
+	for _, dbSub := range dbSubs {
+		domainSub, cErr := s.ToDomain(dbSub)
+		if cErr != nil {
+			return nil, 0, cErr
+		}
+		subs = append(subs, domainSub)
+	}
+
+	return subs, total, nil
+}
+
+func (s *SubscriptionRepo) GetActiveByUserID(ctx context.Context, userID string) (*domain.Subscription, error) {
+	sub, err := s.queries.GetActiveSubscriptionByUserID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil // no active subscription
+		}
+		return nil, s.mapError(err)
+	}
+	domainSub, err := s.ToDomain(sub)
+	if err != nil {
+		return nil, s.mapError(err)
+	}
+	return domainSub, nil
+}
+
+func NewSubscriptionRepo(queries *postgres.Queries) *SubscriptionRepo {
+	return &SubscriptionRepo{queries}
 }
 
 func (s *SubscriptionRepo) ToDomain(sub postgres.Subscription) (*domain.Subscription, error) {
@@ -240,7 +304,7 @@ func (s *SubscriptionRepo) mapError(err error) error {
 
 	case errors.Is(mappedErr, postgres.ErrForeignKey):
 		// Foreign key violation (likely plan_id references a deleted plan)
-		return fmt.Errorf("referenced plan not found: %w", domain.ErrPlanInactive)
+		return domain.ErrPlanInactive
 
 	case errors.Is(mappedErr, postgres.ErrNotNull):
 		return fmt.Errorf("missing required field: %w", domain.ErrInvalidInput)

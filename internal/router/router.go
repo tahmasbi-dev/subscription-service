@@ -33,16 +33,24 @@ func Setup(
 		admin.Put("/plans/:id<int>", planHTTP.UpdatePlan)
 		admin.Patch("/plans/:id<int>/deactivate", planHTTP.DeactivatePlan)
 		admin.Patch("/plans/:id<int>/restore", planHTTP.RestorePlan)
+
+		admin.Post("/subscriptions", subHTTP.CreateSubscription)
+		admin.Get("/subscriptions/:id", subHTTP.GetSubscription)
+		admin.Get("/subscriptions", subHTTP.ListSubscriptions)
+		admin.Put("/subscriptions/:id", subHTTP.UpdateSubscription)
+		admin.Patch("/subscriptions/:id/cancel", subHTTP.CancelSubscription)
+		admin.Patch("/subscriptions/:id/extend", subHTTP.ExtendSubscription)
 	}
 
 	// user routes
 	user := v1.Group("/subscriptions", middleware.AuthMiddleware())
+
 	{
 		user.Get("/plans", subHTTP.ListPlans)
-		user.Get("/status", subHTTP.GetStatus)
-		user.Post("/purchase", subHTTP.Purchase)
-		user.Post("/renew", subHTTP.Renew)
-		user.Post("/auto-renew/cancel", subHTTP.CancelAutoRenew)
-		user.Post("/auto-renew/enable", subHTTP.EnableAutoRenew)
+		//user.Get("/status", subHTTP.GetStatus)
+		//user.Post("/purchase", subHTTP.Purchase)
+		//user.Post("/renew", subHTTP.Renew)
+		//user.Post("/auto-renew/cancel", subHTTP.CancelAutoRenew)
+		//user.Post("/auto-renew/enable", subHTTP.EnableAutoRenew)
 	}
 }

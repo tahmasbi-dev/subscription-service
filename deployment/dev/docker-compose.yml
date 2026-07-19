@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:17-alpine
-    container_name: quanta-postgres
+    container_name: subscription-postgres
     environment:
       TZ: UTC
       POSTGRES_USER: subuser
@@ -21,7 +21,7 @@ services:
   # Redis
 #  redis:
 #    image: redis:7-alpine
-#    container_name: quanta-redis
+#    container_name: subscription-redis
 #    command: redis-server --appendonly yes
 #    ports:
 #      - "6379:6379"
@@ -36,7 +36,7 @@ services:
   # Migrations – connect directly to PostgreSQL (not via PgBouncer)
 #  migrate-up:
 #    image: migrate/migrate:v4.17.0
-#    container_name: quanta-migrate-up
+#    container_name: subscription-migrate-up
 #    command:
 #      - "-path"
 #      - "/migrations"

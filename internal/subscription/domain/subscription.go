@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"fmt"
 	"time"
 )
 
@@ -27,10 +26,10 @@ type Subscription struct {
 // NewSubscription creates a pending subscription (before payment).
 func NewSubscription(userID string, planID int64, autoRenewEnabled bool) (*Subscription, error) {
 	if userID == "" {
-		return nil, fmt.Errorf("user ID cannot be empty")
+		return nil, ErrInvalidUserID
 	}
 	if planID <= 0 {
-		return nil, fmt.Errorf("plan ID must be positive")
+		return nil, ErrInvalidPlanID
 	}
 
 	now := time.Now()
@@ -54,7 +53,7 @@ func (s *Subscription) SetID(id string) {
 // Activate confirms payment and activates the subscription.
 func (s *Subscription) Activate(duration Duration, paymentAmount int64) error {
 	if s.Status != StatusPending {
-		return fmt.Errorf("subscription must be pending to activate, current status: %s", s.Status)
+		return ErrInvalidSubscriptionStatus
 	}
 	if paymentAmount <= 0 {
 		return ErrPaymentAmountRequired
@@ -172,6 +171,98 @@ func (s *Subscription) Cancel() error {
 	s.CancelledAt = &now
 	s.UpdatedAt = now
 	s.AddEvent(NewSubscriptionCancelledEvent(s.ID))
+	return nil
+}
+
+// AdminActivate activates a subscription with admin-specified dates and payment details.
+// This bypasses the standard purchase flow.
+func (s *Subscription) AdminActivate(duration Duration, startDate, endDate time.Time, paymentAmount int64, discountApplied int) error {
+	if s.Status != StatusPending {
+		return ErrInvalidSubscriptionStatus
+	}
+	if paymentAmount <= 0 {
+		return ErrPaymentAmountRequired
+	}
+	if endDate.Before(startDate) || endDate.Equal(startDate) {
+		return ErrInvalidEndDate
+	}
+	// Optionally validate that duration matches (startDate + duration == endDate)? Not required for admin.
+
+	s.Status = StatusActive
+	s.StartDate = startDate
+	s.EndDate = endDate
+	s.PaymentAmount = paymentAmount
+	s.DiscountApplied = discountApplied
+	s.UpdatedAt = time.Now()
+
+	s.AddEvent(NewSubscriptionAdminCreatedEvent(s.ID, s.UserID, s.PlanID, paymentAmount, discountApplied))
+	return nil
+}
+
+// AdminExtend extends the subscription by the given number of days.
+func (s *Subscription) AdminExtend(days int, updatedBy string) error {
+	if s.Status != StatusActive {
+		return ErrSubscriptionNotActive
+	}
+	if days <= 0 {
+		return ErrInvalidDuration
+	}
+	s.EndDate = s.EndDate.AddDate(0, 0, days)
+	s.UpdatedAt = time.Now()
+	s.AddEvent(NewSubscriptionExtendedEvent(s.ID, days, updatedBy))
+	return nil
+}
+
+// AdminUpdatePlan changes the plan ID.
+func (s *Subscription) AdminUpdatePlan(planID int64, updatedBy string) error {
+	if s.Status != StatusActive && s.Status != StatusPending {
+		return ErrSubscriptionNotActive
+	}
+	s.PlanID = planID
+	s.UpdatedAt = time.Now()
+	// Optionally add event? We'll add a generic AdminUpdated event.
+	s.AddEvent(NewSubscriptionAdminUpdatedEvent(s.ID, updatedBy))
+	return nil
+}
+
+// AdminUpdateDates allows admin to modify start/end dates.
+func (s *Subscription) AdminUpdateDates(startDate, endDate time.Time, updatedBy string) error {
+	if s.Status != StatusActive {
+		return ErrSubscriptionNotActive
+	}
+	if endDate.Before(startDate) || endDate.Equal(startDate) {
+		return ErrInvalidEndDate
+	}
+	s.StartDate = startDate
+	s.EndDate = endDate
+	s.UpdatedAt = time.Now()
+	s.AddEvent(NewSubscriptionAdminUpdatedEvent(s.ID, updatedBy))
+	return nil
+}
+
+// AdminUpdatePayment updates payment amount and discount.
+func (s *Subscription) AdminUpdatePayment(paymentAmount int64, discountApplied int, updatedBy string) error {
+	if s.Status != StatusActive {
+		return ErrSubscriptionNotActive
+	}
+	if paymentAmount <= 0 {
+		return ErrPaymentAmountRequired
+	}
+	s.PaymentAmount = paymentAmount
+	s.DiscountApplied = discountApplied
+	s.UpdatedAt = time.Now()
+	s.AddEvent(NewSubscriptionAdminUpdatedEvent(s.ID, updatedBy))
+	return nil
+}
+
+// AdminUpdateAutoRenew toggles auto-renew.
+func (s *Subscription) AdminUpdateAutoRenew(enabled bool, updatedBy string) error {
+	if s.Status != StatusActive {
+		return ErrSubscriptionNotActive
+	}
+	s.AutoRenewEnabled = enabled
+	s.UpdatedAt = time.Now()
+	s.AddEvent(NewSubscriptionAdminUpdatedEvent(s.ID, updatedBy))
 	return nil
 }
 

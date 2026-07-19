@@ -114,3 +114,142 @@ func TestSubscriptionRepo_GetByID(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestSubscriptionRepo_GetActiveByUserID(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+
+	ctx := context.Background()
+	pool, cleanup := testutil.SetupPostgres(t)
+	defer cleanup()
+
+	queries := postgres.New(pool)
+	planRepo := planInfra.NewPlanRepository(queries)
+	subRepo := NewSubscriptionRepo(queries)
+
+	// Helper: create a plan.
+	createPlan := func(title string) int64 {
+		price, _ := planDomain.NewMoney(1000, "IRR")
+		discount, _ := planDomain.NewDiscountPercent(5)
+		roles := []string{"customer"}
+		plan, err := planDomain.NewPlan(title, planDomain.PlanTypeMonthly, price, roles, discount, true, "desc", uuid.NewString())
+		require.NoError(t, err)
+
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		defer tx.Rollback(ctx)
+
+		saved, err := planRepo.Save(ctx, tx, plan)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+		return saved.ID
+	}
+
+	planID := createPlan("Test Plan")
+
+	// Helper: create and save an active subscription.
+	createAndSaveActiveSub := func(userID string, autoRenew bool, durationDays int) *subDomain.Subscription {
+		sub, err := subDomain.NewSubscription(userID, planID, autoRenew)
+		require.NoError(t, err)
+		duration, err := subDomain.NewDuration(durationDays)
+		require.NoError(t, err)
+		err = sub.Activate(duration, 10000)
+		require.NoError(t, err)
+
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		defer tx.Rollback(ctx)
+
+		saved, err := subRepo.Save(ctx, tx, sub)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+		return saved
+	}
+
+	t.Run("returns active subscription for user", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		userID := "active-user-1"
+		expected := createAndSaveActiveSub(userID, true, 30)
+
+		sub, err := subRepo.GetActiveByUserID(ctx, userID)
+		require.NoError(t, err)
+		assert.NotNil(t, sub)
+		assert.Equal(t, expected.ID, sub.ID)
+		assert.Equal(t, subDomain.StatusActive, sub.Status)
+		assert.Equal(t, userID, sub.UserID)
+	})
+
+	t.Run("returns nil if user has no active subscription", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		userID := "no-active-user"
+		// Insert a pending subscription (not active).
+		pendingSub, err := subDomain.NewSubscription(userID, planID, false)
+		require.NoError(t, err)
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		_, err = subRepo.Save(ctx, tx, pendingSub)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+
+		sub, err := subRepo.GetActiveByUserID(ctx, userID)
+		require.NoError(t, err)
+		assert.Nil(t, sub)
+	})
+
+	t.Run("returns nil if user has cancelled subscription only", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		userID := "cancelled-user"
+		// Create active then cancel.
+		sub := createAndSaveActiveSub(userID, false, 30)
+		err = sub.Cancel()
+		require.NoError(t, err)
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		_, err = subRepo.Save(ctx, tx, sub)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+
+		sub, err = subRepo.GetActiveByUserID(ctx, userID)
+		require.NoError(t, err)
+		assert.Nil(t, sub)
+	})
+
+	t.Run("returns nil for non-existent user", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		sub, err := subRepo.GetActiveByUserID(ctx, "non-existent")
+		require.NoError(t, err)
+		assert.Nil(t, sub)
+	})
+
+	t.Run("correctly handles multiple subscriptions (only one active per user)", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "TRUNCATE TABLE subscription RESTART IDENTITY CASCADE")
+		require.NoError(t, err)
+
+		userID := "multi-sub-user"
+		// Insert active.
+		active := createAndSaveActiveSub(userID, true, 30)
+		// Insert a pending subscription (should not be returned).
+		pending, err := subDomain.NewSubscription(userID, planID, false)
+		require.NoError(t, err)
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		_, err = subRepo.Save(ctx, tx, pending)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+
+		sub, err := subRepo.GetActiveByUserID(ctx, userID)
+		require.NoError(t, err)
+		assert.NotNil(t, sub)
+		assert.Equal(t, active.ID, sub.ID)
+		assert.Equal(t, subDomain.StatusActive, sub.Status)
+	})
+}

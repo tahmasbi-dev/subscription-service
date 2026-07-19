@@ -1,6 +1,8 @@
 package application
 
 //go:generate go run go.uber.org/mock/mockgen@latest -source=interfaces.go -destination=mocks/mock_plan_reader.go -package=mocks PlanReader
+//go:generate go run go.uber.org/mock/mockgen@latest -destination=mocks/mock_pgx_tx.go -package=mocks github.com/jackc/pgx/v5 Tx
+//go:generate go run go.uber.org/mock/mockgen@latest -source=../domain/repository.go -destination=mocks/mock_repository.go -package=mocks
 
 import (
 	"context"

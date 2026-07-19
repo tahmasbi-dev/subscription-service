@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"subscription-service/pkg/logger"
@@ -54,7 +55,7 @@ func (h *RestorePlanHandler) Handle(ctx context.Context, cmd RestorePlanCommand)
 		return nil, fmt.Errorf("failed to begin tx: %w", err)
 	}
 	defer func() {
-		if rbErr := tx.Rollback(ctx); rbErr != nil && rbErr != pgx.ErrTxClosed {
+		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
 			log.Error("rollback failed", slog.String("error", rbErr.Error()))
 		}
 	}()

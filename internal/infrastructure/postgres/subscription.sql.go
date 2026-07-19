@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const CountSubscriptionsWithFilters = `-- name: CountSubscriptionsWithFilters :one
+SELECT COUNT(*) AS total
+FROM subscription
+WHERE deleted_at IS NULL
+  AND (CASE WHEN $1::text = '' THEN true ELSE user_id = $1 END)
+  AND (CASE WHEN $2::text = '' THEN true ELSE status = $2 END)
+  AND (CASE WHEN $3::bigint = 0 THEN true ELSE plan_id = $3 END)
+`
+
+type CountSubscriptionsWithFiltersParams struct {
+	Column1 string `json:"column_1"`
+	Column2 string `json:"column_2"`
+	Column3 int64  `json:"column_3"`
+}
+
+func (q *Queries) CountSubscriptionsWithFilters(ctx context.Context, arg CountSubscriptionsWithFiltersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, CountSubscriptionsWithFilters, arg.Column1, arg.Column2, arg.Column3)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
+}
+
 const GetActiveSubscriptionByUserID = `-- name: GetActiveSubscriptionByUserID :one
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
@@ -295,29 +317,73 @@ func (q *Queries) ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg L
 	return items, nil
 }
 
-const SoftDeleteSubscription = `-- name: SoftDeleteSubscription :execrows
-UPDATE subscription
-SET
-    deleted_at = NOW(),
-    deleted_by = $2,
-    updated_at = NOW(),
-    updated_by = $2
-WHERE id = $1
-  AND deleted_at IS NULL
-  AND (status = 'cancelled' OR status = 'expired')
+const ListSubscriptionsWithFilters = `-- name: ListSubscriptionsWithFilters :many
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
+FROM subscription
+WHERE deleted_at IS NULL
+  AND (CASE WHEN $1::text = '' THEN true ELSE user_id = $1 END)
+  AND (CASE WHEN $2::text = '' THEN true ELSE status = $2 END)
+  AND (CASE WHEN $3::bigint = 0 THEN true ELSE plan_id = $3 END)
+ORDER BY created_at DESC
+    LIMIT $4 OFFSET $5
 `
 
-type SoftDeleteSubscriptionParams struct {
-	ID        pgtype.UUID `json:"id"`
-	DeletedBy pgtype.Text `json:"deleted_by"`
+type ListSubscriptionsWithFiltersParams struct {
+	Column1 string `json:"column_1"`
+	Column2 string `json:"column_2"`
+	Column3 int64  `json:"column_3"`
+	Limit   int32  `json:"limit"`
+	Offset  int32  `json:"offset"`
 }
 
-func (q *Queries) SoftDeleteSubscription(ctx context.Context, arg SoftDeleteSubscriptionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, SoftDeleteSubscription, arg.ID, arg.DeletedBy)
+func (q *Queries) ListSubscriptionsWithFilters(ctx context.Context, arg ListSubscriptionsWithFiltersParams) ([]Subscription, error) {
+	rows, err := q.db.Query(ctx, ListSubscriptionsWithFilters,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Limit,
+		arg.Offset,
+	)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []Subscription{}
+	for rows.Next() {
+		var i Subscription
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.PlanID,
+			&i.Status,
+			&i.StartDate,
+			&i.EndDate,
+			&i.AutoRenewEnabled,
+			&i.RenewalCount,
+			&i.LastRenewalDate,
+			&i.PaymentAmount,
+			&i.DiscountApplied,
+			&i.CancelledAt,
+			&i.CreatedAt,
+			&i.CreatedBy,
+			&i.UpdatedAt,
+			&i.UpdatedBy,
+			&i.DeletedAt,
+			&i.DeletedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const UpsertSubscription = `-- name: UpsertSubscription :one

@@ -2,9 +2,17 @@ package application
 
 import (
 	"context"
-	"database/sql"
+	"subscription-service/internal/subscription/domain"
 	"subscription-service/internal/subscription/infrastructure"
+
+	"github.com/jackc/pgx/v5"
 )
+
+// TransactionStarter abstracts the start of a database transaction.
+// This interface is used to allow mocking in tests.
+type TransactionStarter interface {
+	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
+}
 
 type PaymentGateway interface {
 	// CreatePayment returns (transactionID, redirectURL, error).
@@ -19,9 +27,9 @@ type NotificationService interface {
 	SendPush(ctx context.Context, userID, title, body string) error
 }
 
-// EventPublisher is the port for publishing Subscription domain events.
+// EventPublisher is the port for publishing Plan domain events.
 type EventPublisher interface {
-	PublishSubscriptionEvents(ctx context.Context, tx *sql.Tx, events ...interface{}) error
+	PublishSubscriptionEvents(ctx context.Context, tx pgx.Tx, events ...domain.DomainEvent) error
 }
 
 // PlanReader defines the minimal contract for reading plan data.
@@ -30,4 +38,5 @@ type PlanReader interface {
 	// ListByRoles returns plans that are active and match the given roles.
 	// Returns only the data needed for the subscription context (read-only).
 	ListByRoles(ctx context.Context, roles []string) ([]*infrastructure.PlanView, error)
+	GetByID(ctx context.Context, id int64) (*infrastructure.PlanView, error)
 }

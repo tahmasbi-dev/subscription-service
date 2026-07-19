@@ -20,8 +20,8 @@ type HandlersParams struct {
 	Log        *slog.Logger
 	PlanRepo   *planInfra.PlanRepository
 	PlanOutbox *planInfra.OutboxAdapter
-	// subRepo *subInfra.SubscriptionRepository
-	// subOutbox *subInfra.OutboxAdapter
+	SubRepo    *subInfra.SubscriptionRepo
+	SubOutbox  *subInfra.OutboxAdapter
 	// paymentClient *subInfra.PaymentHTTPClient
 	// notifClient *subInfra.NotificationHTTPClient
 	PoolTxStarter *database.PoolTxStarter
@@ -66,13 +66,22 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 	// cancelAutoRenewHandler := subApp.NewCancelAutoRenewHandler(subRepo, subOutbox, notifClient)
 	// enableAutoRenewHandler := subApp.NewEnableAutoRenewHandler(subRepo)
 
+	// admin handlers
+	adminCreateHandler := subApplication.NewAdminCreateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
+	adminGetHandler := subApplication.NewAdminGetSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log)
+	adminListHandler := subApplication.NewAdminListSubscriptionsHandler(params.SubRepo, params.Log)
+	adminUpdateHandler := subApplication.NewAdminUpdateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log, params.SubOutbox, params.PoolTxStarter)
+	adminCancelHandler := subApplication.NewAdminCancelSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
+	adminExtendHandler := subApplication.NewAdminExtendSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
+
 	subHTTP := subInterfaces.NewHTTPHandler(
 		listPlansHandler,
-		//// getStatusHandler,
-		//// purchaseHandler,
-		//// renewHandler,
-		//// cancelAutoRenewHandler,
-		//// enableAutoRenewHandler,
+		adminCreateHandler,
+		adminGetHandler,
+		adminListHandler,
+		adminUpdateHandler,
+		adminCancelHandler,
+		adminExtendHandler,
 	)
 
 	return HandlersResult{

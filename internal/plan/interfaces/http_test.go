@@ -78,7 +78,7 @@ func newTestApp(t *testing.T, userID string) *testApp {
 
 	// Register routes manually (only the ones we test).
 	app.Post("/api/v1/admin/plans", httpHandler.CreatePlan)
-	app.Get("/api/v1/admin/plans", httpHandler.ListPlans) // ADD THIS LINE
+	app.Get("/api/v1/admin/plans", httpHandler.ListPlans)
 	app.Get("/api/v1/admin/plans/by-title", httpHandler.GetPlanByTitle)
 	app.Get("/api/v1/admin/plans/:id", httpHandler.GetPlan)
 	app.Put("/api/v1/admin/plans/:id", httpHandler.UpdatePlan)

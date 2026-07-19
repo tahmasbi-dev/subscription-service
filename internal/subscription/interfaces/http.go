@@ -2,42 +2,53 @@ package interfaces
 
 import (
 	"log/slog"
+	"strconv"
+	appError "subscription-service/pkg/errors"
+
+	"github.com/gofiber/fiber/v3"
+
 	"subscription-service/internal/subscription/application"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/pkg/httpx"
 	"subscription-service/pkg/logger"
-
-	"github.com/gofiber/fiber/v3"
 )
 
 // HTTPHandler handles HTTP requests for Subscription operations.
 type HTTPHandler struct {
+	// User-facing handlers
 	listPlansHandler *application.ListPlansHandler
-	//getStatusHandler       *application.GetSubscriptionStatusHandler
-	//purchaseHandler        *application.PurchaseSubscriptionHandler
-	renewHandler           *application.RenewSubscriptionHandler
-	cancelAutoRenewHandler *application.CancelAutoRenewHandler
-	enableAutoRenewHandler *application.EnableAutoRenewHandler
+
+	// Admin handlers
+	adminCreateHandler *application.AdminCreateSubscriptionHandler
+	adminGetHandler    *application.AdminGetSubscriptionHandler
+	adminListHandler   *application.AdminListSubscriptionsHandler
+	adminUpdateHandler *application.AdminUpdateSubscriptionHandler
+	adminCancelHandler *application.AdminCancelSubscriptionHandler
+	adminExtendHandler *application.AdminExtendSubscriptionHandler
 }
 
 // NewHTTPHandler creates a new Subscription HTTP handler.
 func NewHTTPHandler(
 	listPlansHandler *application.ListPlansHandler,
-	// getStatusHandler *application.GetSubscriptionStatusHandler,
-	// purchaseHandler *application.PurchaseSubscriptionHandler,
-	// renewHandler *application.RenewSubscriptionHandler,
-	// cancelAutoRenewHandler *application.CancelAutoRenewHandler,
-	// enableAutoRenewHandler *application.EnableAutoRenewHandler,
+	adminCreateHandler *application.AdminCreateSubscriptionHandler,
+	adminGetHandler *application.AdminGetSubscriptionHandler,
+	adminListHandler *application.AdminListSubscriptionsHandler,
+	adminUpdateHandler *application.AdminUpdateSubscriptionHandler,
+	adminCancelHandler *application.AdminCancelSubscriptionHandler,
+	adminExtendHandler *application.AdminExtendSubscriptionHandler,
 ) *HTTPHandler {
 	return &HTTPHandler{
-		listPlansHandler: listPlansHandler,
-		//getStatusHandler:       getStatusHandler,
-		//purchaseHandler:        purchaseHandler,
-		//renewHandler:           renewHandler,
-		//cancelAutoRenewHandler: cancelAutoRenewHandler,
-		//enableAutoRenewHandler: enableAutoRenewHandler,
+		listPlansHandler:   listPlansHandler,
+		adminCreateHandler: adminCreateHandler,
+		adminGetHandler:    adminGetHandler,
+		adminListHandler:   adminListHandler,
+		adminUpdateHandler: adminUpdateHandler,
+		adminCancelHandler: adminCancelHandler,
+		adminExtendHandler: adminExtendHandler,
 	}
 }
+
+// User‑facing endpoints
 
 // ListPlans handles GET /api/v1/subscriptions/plans
 func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
@@ -61,13 +72,7 @@ func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 		slog.Any("roles", roles),
 	)
 
-	// Build command: only set Role if the query parameter is non-empty
-	var cmd application.ListPlansCommand
-	if len(roles) != 0 {
-		cmd = application.ListPlansCommand{Role: roles}
-	} else {
-		cmd = application.ListPlansCommand{Role: []string{}}
-	}
+	cmd := application.ListPlansCommand{Role: roles}
 
 	plans, err := h.listPlansHandler.Handle(ctx, cmd)
 	if err != nil {
@@ -91,327 +96,316 @@ func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, resp)
 }
 
-// // GetStatus handles GET /api/v1/subscriptions/status
-func (h *HTTPHandler) GetStatus(c fiber.Ctx) error {
-	//	userID, ok := r.Context().Value("user_id").(string)
-	//	if !ok || userID == "" {
-	//		httpx.ErrorResponse(w, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
-	//		return
-	//	}
-	//
-	//	status, err := h.getStatusHandler.Handle(r.Context(), userID)
-	//	if err != nil {
-	//		h.handleError(w, err)
-	//		return
-	//	}
-	//
-	//	// If no subscription exists, return a 200 with a flag.
-	//	if status == nil {
-	//		httpx.SuccessResponse(w, http.StatusOK, map[string]interface{}{
-	//			"has_subscription": false,
-	//			"message":          "شما هنوز هیچ اشتراکی خریداری نکرده‌اید.",
-	//		})
-	//		return
-	//	}
-	//
-	//	now := time.Now()
-	//	daysRemaining := int(status.EndDate.Sub(now).Hours() / 24)
-	//	if daysRemaining < 0 {
-	//		daysRemaining = 0
-	//	}
-	//
-	//	resp := SubscriptionStatusResponse{
-	//		ID:               status.ID,
-	//		PlanID:           status.PlanID,
-	//		PlanTitle:        status.PlanTitle,
-	//		Status:           status.Status.String(),
-	//		StartDate:        status.StartDate.Format(time.RFC3339),
-	//		EndDate:          status.EndDate.Format(time.RFC3339),
-	//		DaysRemaining:    daysRemaining,
-	//		AutoRenewEnabled: status.AutoRenewEnabled,
-	//		RenewalCount:     status.RenewalCount,
-	//		LastRenewalDate:  status.LastRenewalDate.Format(time.RFC3339),
-	//		PaymentAmount:    status.PaymentAmount,
-	//		DiscountApplied:  status.DiscountApplied,
-	//		IsExpired:        status.Status == domain.StatusExpired,
-	//		IsActive:         status.Status == domain.StatusActive,
-	//	}
-	//	httpx.SuccessResponse(w, http.StatusOK, resp)
-	return nil
+// CreateSubscription handles POST /api/v1/admin/subscriptions
+func (h *HTTPHandler) CreateSubscription(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "AdminCreateSubscription")
+
+	adminID, ok := c.Locals("user_id").(string)
+	if !ok || adminID == "" {
+		reqLogger.Warn("create subscription failed: missing admin user_id")
+		return h.handleError(c, domain.ErrInvalidUserID)
+	}
+	reqLogger = logger.WithUserID(reqLogger, adminID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	var req AdminCreateSubscriptionRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		reqLogger.Warn("invalid request body", slog.String("error", err.Error()))
+		return httpx.Error(c, fiber.StatusBadRequest, appError.ErrInvalidRequestBody, "ساختار درخواست نامعتبر است.")
+	}
+
+	// Basic validation (domain will do more)
+	if req.UserID == "" || req.PlanID <= 0 {
+		return h.handleError(c, domain.ErrInvalidInput)
+	}
+	if req.DiscountApplied < 0 || req.DiscountApplied > 100 {
+		return h.handleError(c, domain.ErrInvalidInput)
+	}
+
+	cmd := application.AdminCreateSubscriptionCommand{
+		AdminID:         adminID,
+		UserID:          req.UserID,
+		PlanID:          req.PlanID,
+		AutoRenew:       req.AutoRenew,
+		PaymentAmount:   req.PaymentAmount,
+		DiscountApplied: req.DiscountApplied,
+	}
+	if req.StartDate != nil {
+		cmd.StartDate = *req.StartDate
+	}
+	if req.EndDate != nil {
+		cmd.EndDate = *req.EndDate
+	}
+
+	sub, err := h.adminCreateHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("admin create failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	resp := AdminCreateSubscriptionResponse{
+		ID:               sub.ID,
+		UserID:           sub.UserID,
+		PlanID:           sub.PlanID,
+		Status:           sub.Status.String(),
+		StartDate:        sub.StartDate,
+		EndDate:          sub.EndDate,
+		AutoRenewEnabled: sub.AutoRenewEnabled,
+		PaymentAmount:    sub.PaymentAmount,
+		DiscountApplied:  sub.DiscountApplied,
+		CreatedAt:        sub.CreatedAt,
+		UpdatedAt:        sub.UpdatedAt,
+	}
+
+	return httpx.Success(c, fiber.StatusCreated, resp)
 }
 
-// // Purchase handles POST /api/v1/subscriptions/purchase
-func (h *HTTPHandler) Purchase(c fiber.Ctx) error {
-	//	userID, ok := r.Context().Value("user_id").(string)
-	//	if !ok || userID == "" {
-	//		httpx.ErrorResponse(w, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
-	//		return
-	//	}
-	//
-	//	var req PurchaseRequest
-	//	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-	//		httpx.ErrorResponse(w, http.StatusBadRequest, "INVALID_REQUEST_BODY", "invalid request body")
-	//		return
-	//	}
-	//
-	//	// Build command
-	//	cmd := application.PurchaseCommand{
-	//		UserID:    userID,
-	//		PlanID:    req.PlanID,
-	//		AutoRenew: req.AutoRenew,
-	//	}
-	//
-	//	result, err := h.purchaseHandler.Handle(r.Context(), cmd)
-	//	if err != nil {
-	//		h.handleError(w, err)
-	//		return
-	//	}
-	//
-	//	resp := PurchaseResponse{
-	//		TransactionID: result.TransactionID,
-	//		RedirectURL:   result.RedirectURL,
-	//	}
-	//	httpx.SuccessResponse(w, http.StatusCreated, resp)
-	return nil
+// GetSubscription handles GET /api/v1/admin/subscriptions/:id
+func (h *HTTPHandler) GetSubscription(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "AdminGetSubscription")
+
+	adminID, ok := c.Locals("user_id").(string)
+	if !ok || adminID == "" {
+		reqLogger.Warn("get subscription failed: missing admin user_id")
+		return h.handleError(c, domain.ErrInvalidUserID)
+	}
+	reqLogger = logger.WithUserID(reqLogger, adminID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	subID := c.Params("id")
+	if subID == "" {
+		return h.handleError(c, domain.ErrInvalidSubscriptionID)
+	}
+
+	cmd := application.AdminGetSubscriptionCommand{
+		SubscriptionID: subID,
+	}
+
+	sub, plan, err := h.adminGetHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("admin get subscription failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	resp := h.toAdminSubscriptionResponse(sub)
+	resp.PlanTitle = plan.Title
+	return httpx.Success(c, fiber.StatusOK, resp)
 }
 
-// // Renew handles POST /api/v1/subscriptions/renew
-func (h *HTTPHandler) Renew(c fiber.Ctx) error {
-	//	userID, ok := r.Context().Value("user_id").(string)
-	//	if !ok || userID == "" {
-	//		httpx.ErrorResponse(w, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
-	//		return
-	//	}
-	//
-	//	var req RenewRequest
-	//	// Allow empty body (renew current plan)
-	//	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err.Error() != "EOF" {
-	//		httpx.ErrorResponse(w, http.StatusBadRequest, "INVALID_REQUEST_BODY", "invalid request body")
-	//		return
-	//	}
-	//
-	//	cmd := application.RenewCommand{
-	//		UserID: userID,
-	//		PlanID: req.PlanID, // 0 means use current plan
-	//	}
-	//
-	//	result, err := h.renewHandler.Handle(r.Context(), cmd)
-	//	if err != nil {
-	//		h.handleError(w, err)
-	//		return
-	//	}
-	//
-	//	resp := PurchaseResponse{
-	//		TransactionID: result.TransactionID,
-	//		RedirectURL:   result.RedirectURL,
-	//	}
-	//	httpx.SuccessResponse(w, http.StatusOK, resp)
+// ListSubscriptions handles GET /api/v1/admin/subscriptions
+func (h *HTTPHandler) ListSubscriptions(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "AdminListSubscriptions")
 
-	return nil
+	adminID, ok := c.Locals("user_id").(string)
+	if !ok || adminID == "" {
+		reqLogger.Warn("list subscriptions failed: missing admin user_id")
+		return h.handleError(c, domain.ErrInvalidUserID)
+	}
+	reqLogger = logger.WithUserID(reqLogger, adminID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	// Parse query parameters.
+	userID := c.Query("user_id")
+	status := c.Query("status")
+	planIDStr := c.Query("plan_id")
+	pageStr := c.Query("page", "1")
+	limitStr := c.Query("limit", "20")
+
+	page, err := strconv.Atoi(pageStr)
+	if err != nil || page < 1 {
+		page = 1
+	}
+	limit, err := strconv.Atoi(limitStr)
+	if err != nil || limit < 1 || limit > 100 {
+		limit = 20
+	}
+
+	var planID int64
+	if planIDStr != "" {
+		planID, err = strconv.ParseInt(planIDStr, 10, 64)
+		if err != nil {
+			planID = 0
+		}
+	}
+
+	cmd := application.AdminListSubscriptionsCommand{
+		UserID: userID,
+		Status: status,
+		PlanID: planID,
+		Page:   page,
+		Limit:  limit,
+	}
+
+	subs, total, err := h.adminListHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("admin list subscriptions failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	items := make([]AdminSubscriptionResponse, len(subs))
+	for i, sub := range subs {
+		items[i] = h.toAdminSubscriptionResponse(sub)
+	}
+
+	resp := AdminListSubscriptionsResponse{
+		Items:      items,
+		TotalCount: int(total),
+		Page:       page,
+		PageSize:   limit,
+	}
+
+	return httpx.Success(c, fiber.StatusOK, resp)
 }
 
-// // CancelAutoRenew handles POST /api/v1/subscriptions/auto-renew/cancel
-func (h *HTTPHandler) CancelAutoRenew(c fiber.Ctx) error {
-	//	userID, ok := r.Context().Value("user_id").(string)
-	//	if !ok || userID == "" {
-	//		httpx.ErrorResponse(w, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
-	//		return
-	//	}
-	//
-	//	err := h.cancelAutoRenewHandler.Handle(r.Context(), userID)
-	//	if err != nil {
-	//		h.handleError(w, err)
-	//		return
-	//	}
-	//
-	//	httpx.SuccessResponse(w, http.StatusOK, map[string]string{
-	//		"status":  "auto_renew_cancelled",
-	//		"message": "تمدید خودکار با موفقیت لغو شد",
-	//	})
+// UpdateSubscription handles PUT /api/v1/admin/subscriptions/:id
+func (h *HTTPHandler) UpdateSubscription(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "AdminUpdateSubscription")
 
-	return nil
+	adminID, ok := c.Locals("user_id").(string)
+	if !ok || adminID == "" {
+		reqLogger.Warn("update subscription failed: missing admin user_id")
+		return h.handleError(c, domain.ErrInvalidUserID)
+	}
+	reqLogger = logger.WithUserID(reqLogger, adminID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	subID := c.Params("id")
+	if subID == "" {
+		return h.handleError(c, domain.ErrInvalidSubscriptionID)
+	}
+
+	var req AdminUpdateSubscriptionRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		reqLogger.Warn("invalid request body", slog.String("error", err.Error()))
+		return httpx.Error(c, fiber.StatusBadRequest, "INVALID_REQUEST_BODY", "invalid request body")
+	}
+
+	// Build command with only fields that were sent.
+	cmd := application.AdminUpdateSubscriptionCommand{
+		AdminID:        adminID,
+		SubscriptionID: subID,
+	}
+
+	if req.PlanID != nil {
+		cmd.PlanID = req.PlanID
+	}
+	if req.StartDate != nil {
+		cmd.StartDate = req.StartDate
+	}
+	if req.EndDate != nil {
+		cmd.EndDate = req.EndDate
+	}
+	if req.PaymentAmount != nil {
+		cmd.PaymentAmount = req.PaymentAmount
+	}
+	if req.DiscountApplied != nil {
+		cmd.DiscountApplied = req.DiscountApplied
+	}
+	if req.AutoRenew != nil {
+		cmd.AutoRenew = req.AutoRenew
+	}
+
+	sub, plan, err := h.adminUpdateHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("admin update subscription failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	resp := h.toAdminSubscriptionResponse(sub)
+	resp.PlanTitle = plan.Title
+	return httpx.Success(c, fiber.StatusOK, resp)
 }
 
-// // EnableAutoRenew handles POST /api/v1/subscriptions/auto-renew/enable
-func (h *HTTPHandler) EnableAutoRenew(c fiber.Ctx) error {
-	//	userID, ok := r.Context().Value("user_id").(string)
-	//	if !ok || userID == "" {
-	//		httpx.ErrorResponse(w, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
-	//		return
-	//	}
-	//
-	//	var req EnableAutoRenewRequest
-	//	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-	//		httpx.ErrorResponse(w, http.StatusBadRequest, "INVALID_REQUEST_BODY", "invalid request body")
-	//		return
-	//	}
-	//
-	//	if req.Enabled {
-	//		err := h.enableAutoRenewHandler.Handle(r.Context(), userID)
-	//		if err != nil {
-	//			h.handleError(w, err)
-	//			return
-	//		}
-	//		httpx.SuccessResponse(w, http.StatusOK, map[string]string{
-	//			"status":  "auto_renew_enabled",
-	//			"message": "تمدید خودکار با موفقیت فعال شد",
-	//		})
-	//	} else {
-	//		// Redirect to cancel endpoint logic or call same
-	//		err := h.cancelAutoRenewHandler.Handle(r.Context(), userID)
-	//		if err != nil {
-	//			h.handleError(w, err)
-	//			return
-	//		}
-	//		httpx.SuccessResponse(w, http.StatusOK, map[string]string{
-	//			"status":  "auto_renew_disabled",
-	//			"message": "تمدید خودکار با موفقیت غیرفعال شد",
-	//		})
-	//	}
-	return nil
+// CancelSubscription handles PATCH /api/v1/admin/subscriptions/:id/cancel
+func (h *HTTPHandler) CancelSubscription(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "AdminCancelSubscription")
+
+	adminID, ok := c.Locals("user_id").(string)
+	if !ok || adminID == "" {
+		reqLogger.Warn("cancel subscription failed: missing admin user_id")
+		return h.handleError(c, domain.ErrInvalidUserID)
+	}
+	reqLogger = logger.WithUserID(reqLogger, adminID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	subID := c.Params("id")
+	if subID == "" {
+		return h.handleError(c, domain.ErrInvalidSubscriptionID)
+	}
+
+	cmd := application.AdminCancelSubscriptionCommand{
+		AdminID:        adminID,
+		SubscriptionID: subID,
+	}
+
+	sub, err := h.adminCancelHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("admin cancel subscription failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	resp := h.toAdminSubscriptionResponse(sub)
+	return httpx.Success(c, fiber.StatusOK, resp)
 }
 
-//
-//// ------------------------------------------------------------------------
-//// Helpers
-//// ------------------------------------------------------------------------
-//
-//// handleError maps domain errors to HTTP status and JSON error response.
-//// Returns an error that Fiber can handle (by returning it from the handler).
-//func (h *HTTPHandler) handleError(c fiber.Ctx, err error) error {
-//	// Default fallback
-//	status := fiber.StatusInternalServerError
-//	code := appError.ErrInternalServerError
-//	message := "خطای سیستمی رخ داده است. لطفاً شکیبایی کنید"
-//
-//	switch {
-//	// Plan domain errors
-//	case errors.Is(err, domain.ErrPlanTitleEmpty):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrPlanTitleEmpty
-//		message = "لطفاً عنوان پکیج را وارد کنید"
-//	case errors.Is(err, domain.ErrPlanTitleTooShort):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrPlanTitleTooShort
-//		message = "عنوان پکیج باید حداقل ۳ کاراکتر باشد"
-//	case errors.Is(err, domain.ErrPlanTitleTooLong):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrPlanTitleTooLong
-//		message = "عنوان پکیج نمی‌تواند بیشتر از ۱۰۰ کاراکتر باشد"
-//	case errors.Is(err, domain.ErrDuplicatePlanTitle):
-//		status = fiber.StatusConflict
-//		code = appError.ErrDuplicatePlanTitle
-//		message = "این عنوان قبلاً برای پکیج دیگری استفاده شده است"
-//	case errors.Is(err, domain.ErrPlanTypeNotSelected):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrPlanTypeNotSelected
-//		message = "لطفاً نوع پکیج را انتخاب کنید"
-//	case errors.Is(err, domain.ErrInvalidPrice):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrInvalidPrice
-//		message = "قیمت باید بیشتر از صفر باشد"
-//	case errors.Is(err, domain.ErrNoRoleSelected):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrNoRoleSelected
-//		message = "لطفاً حداقل یک نقش را انتخاب کنید"
-//	case errors.Is(err, domain.ErrInvalidRole):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrInvalidRole
-//		message = "نقش انتخاب شده معتبر نیست"
-//	case errors.Is(err, domain.ErrInvalidDiscountPercent):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrInvalidDiscountPercent
-//		message = "درصد تخفیف باید بین ۰ تا ۱۰۰ باشد"
-//	case errors.Is(err, domain.ErrPlanNotFound):
-//		status = fiber.StatusNotFound
-//		code = appError.ErrPlanNotFound
-//		message = "پکیج مورد نظر یافت نشد"
-//	case errors.Is(err, domain.ErrPlanAlreadyDeactivated):
-//		status = fiber.StatusConflict
-//		code = appError.ErrPlanAlreadyDeactivated
-//		message = "پکیج قبلاً غیرفعال شده است"
-//	case errors.Is(err, domain.ErrPlanIsActive):
-//		status = fiber.StatusConflict
-//		code = appError.ErrPlanIsActive
-//		message = "پکیج فعال است و قابل حذف نمی‌باشد"
-//	case errors.Is(err, domain.ErrPlanNotActivated):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrPlanNotActivated
-//		message = "پکیج غیرفعال است"
-//	case errors.Is(err, domain.ErrInvalidPlanID):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrInvalidPlanID
-//		message = "شناسه پکیج نا معتبر است"
-//
-//	// Subscription domain errors (might be used later)
-//	//case errors.Is(err, domain.ErrSubscriptionNotFound):
-//	//	status = fiber.StatusNotFound
-//	//	code = "SUBSCRIPTION_NOT_FOUND"
-//	//	message = "اشتراک یافت نشد"
-//	//case errors.Is(err, domain.ErrSubscriptionAlreadyActive):
-//	//	status = fiber.StatusConflict
-//	//	code = "ACTIVE_SUBSCRIPTION_EXISTS"
-//	//	message = "شما قبلاً یک اشتراک فعال دارید"
-//	//case errors.Is(err, domain.ErrSubscriptionNotActive):
-//	//	status = fiber.StatusBadRequest
-//	//	code = "SUBSCRIPTION_NOT_ACTIVE"
-//	//	message = "اشتراک فعال نیست"
-//	//case errors.Is(err, domain.ErrCannotRenewExpired):
-//	//	status = fiber.StatusBadRequest
-//	//	code = "CANNOT_RENEW_EXPIRED"
-//	//	message = "امکان تمدید اشتراک منقضی شده وجود ندارد"
-//	//case errors.Is(err, domain.ErrNotInRenewalWindow):
-//	//	status = fiber.StatusBadRequest
-//	//	code = "NOT_IN_RENEWAL_WINDOW"
-//	//	message = "تخفیف تمدید فقط در ۷ روز آخر اعتبار اشتراک قابل اعمال است"
-//	//case errors.Is(err, domain.ErrAutoRenewAlreadyDisabled):
-//	//	status = fiber.StatusBadRequest
-//	//	code = "AUTO_RENEW_ALREADY_DISABLED"
-//	//	message = "تمدید خودکار شما قبلاً غیرفعال است"
-//	//case errors.Is(err, domain.ErrAutoRenewAlreadyEnabled):
-//	//	status = fiber.StatusBadRequest
-//	//	code = "AUTO_RENEW_ALREADY_ENABLED"
-//	//	message = "تمدید خودکار شما قبلاً فعال است"
-//	//
-//	//// Application/service errors
-//	//case errors.Is(err, domain.ErrNoPlanAvailable):
-//	//	status = fiber.StatusNotFound
-//	//	code = "NO_PLAN_AVAILABLE"
-//	//	message = "در حال حاضر هیچ پکیج حق عضویتی برای نقش شما تعریف نشده است"
-//	//case errors.Is(err, domain.ErrPlanInactive):
-//	//	status = fiber.StatusBadRequest
-//	//	code = "PLAN_INACTIVE"
-//	//	message = "پکیج غیرفعال است و قابل خرید نمی‌باشد"
-//	//case errors.Is(err, domain.ErrPaymentGatewayUnavailable):
-//	//	status = fiber.StatusServiceUnavailable
-//	//	code = "PAYMENT_GATEWAY_UNAVAILABLE"
-//	//	message = "درگاه پرداخت در حال حاضر در دسترس نیست"
-//	//case errors.Is(err, domain.ErrPaymentFailed):
-//	//	status = fiber.StatusBadRequest
-//	//	code = "PAYMENT_FAILED"
-//	//	message = "پرداخت ناموفق بود"
-//	//case errors.Is(err, domain.ErrUnauthorized):
-//	//	status = fiber.StatusUnauthorized
-//	//	code = "UNAUTHORIZED"
-//	//	message = "شما مجاز به انجام این عملیات نیستید"
-//	//case errors.Is(err, domain.ErrForbidden):
-//	//	status = fiber.StatusForbidden
-//	//	code = "FORBIDDEN"
-//	//	message = "دسترسی غیرمجاز"
-//
-//	// Input/validation errors
-//	case errors.Is(err, domain.ErrInvalidInput):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrInvalidInput
-//		message = "ورودی نامعتبر است"
-//	case errors.Is(err, domain.ErrInvalidUserID):
-//		status = fiber.StatusBadRequest
-//		code = appError.ErrInvalidUserID
-//		message = "شناسه کاربر نامعتبر است"
-//
-//	default:
-//		// If it's a generic error, we can still log it but return internal server error.
-//		// In production, you'd log the error here.
-//	}
-//	return httpx.Error(c, status, code, message)
-//}
+// ExtendSubscription handles PATCH /api/v1/admin/subscriptions/:id/extend
+func (h *HTTPHandler) ExtendSubscription(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "AdminExtendSubscription")
+
+	adminID, ok := c.Locals("user_id").(string)
+	if !ok || adminID == "" {
+		reqLogger.Warn("extend subscription failed: missing admin user_id")
+		return h.handleError(c, domain.ErrInvalidUserID)
+	}
+	reqLogger = logger.WithUserID(reqLogger, adminID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	subID := c.Params("id")
+	if subID == "" {
+		return h.handleError(c, domain.ErrInvalidSubscriptionID)
+	}
+
+	var req AdminExtendSubscriptionRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		reqLogger.Warn("invalid request body", slog.String("error", err.Error()))
+		return httpx.Error(c, fiber.StatusBadRequest, "INVALID_REQUEST_BODY", "invalid request body")
+	}
+
+	if req.Days <= 0 {
+		return h.handleError(c, domain.ErrInvalidInput)
+	}
+
+	cmd := application.AdminExtendSubscriptionCommand{
+		AdminID:        adminID,
+		SubscriptionID: subID,
+		Days:           req.Days,
+	}
+
+	sub, err := h.adminExtendHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("admin extend subscription failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	resp := h.toAdminSubscriptionResponse(sub)
+	return httpx.Success(c, fiber.StatusOK, resp)
+}

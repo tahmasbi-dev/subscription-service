@@ -28,4 +28,7 @@ var (
 	ErrUnthorized                = errors.New("unathorized")
 	ErrInvalidInput              = errors.New("invalid input")
 	ErrInvalidSubscriptionID     = errors.New("invalid subscription id")
+	ErrPlanNotActivated          = errors.New("plan is not activated")
+	ErrPlanNotFound              = errors.New("plan not found")
+	ErrInvalidPlanID             = errors.New("invalid plan id")
 )
