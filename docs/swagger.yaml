@@ -1,0 +1,1015 @@
+basePath: /api/v1
+definitions:
+  application.AdminCreateSubscriptionResponse:
+    properties:
+      auto_renew_enabled:
+        type: boolean
+      created_at:
+        type: string
+      discount_applied:
+        type: integer
+      end_date:
+        type: string
+      id:
+        type: string
+      payment_amount:
+        type: integer
+      plan_id:
+        type: integer
+      start_date:
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+    type: object
+  application.AdminListSubscriptionsResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/application.AdminSubscriptionResponse'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total_count:
+        type: integer
+    type: object
+  application.AdminSubscriptionResponse:
+    properties:
+      auto_renew_enabled:
+        type: boolean
+      cancelled_at:
+        type: string
+      created_at:
+        type: string
+      discount_applied:
+        type: integer
+      end_date:
+        type: string
+      id:
+        type: string
+      last_renewal_date:
+        type: string
+      payment_amount:
+        type: integer
+      plan_id:
+        type: integer
+      plan_title:
+        type: string
+      renewal_count:
+        type: integer
+      start_date:
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: string
+    type: object
+  application.PlanListItemResponse:
+    properties:
+      allowed_roles:
+        items:
+          type: string
+        type: array
+      auto_renew_default:
+        type: boolean
+      currency:
+        type: string
+      description:
+        type: string
+      id:
+        type: integer
+      price_amount:
+        type: integer
+      renewal_discount:
+        type: integer
+      title:
+        type: string
+      type:
+        type: string
+    type: object
+  application.PlanResponse:
+    properties:
+      allowed_roles:
+        items:
+          type: string
+        type: array
+      auto_renew_default:
+        type: boolean
+      created_at:
+        type: string
+      currency:
+        type: string
+      description:
+        type: string
+      id:
+        type: integer
+      is_active:
+        type: boolean
+      price_amount:
+        type: integer
+      renewal_discount:
+        type: integer
+      title:
+        type: string
+      type:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  application.PurchaseResponse:
+    properties:
+      redirect_url:
+        type: string
+      transaction_id:
+        type: string
+    type: object
+  application.SubscriptionStatusResponse:
+    properties:
+      auto_renew_enabled:
+        type: boolean
+      days_remaining:
+        type: integer
+      discount_applied:
+        type: integer
+      end_date:
+        type: string
+      has_subscription:
+        type: boolean
+      id:
+        type: string
+      is_active:
+        type: boolean
+      is_cancelled:
+        type: boolean
+      is_expired:
+        type: boolean
+      last_renewal_date:
+        type: string
+      message:
+        type: string
+      payment_amount:
+        type: integer
+      plan_id:
+        type: integer
+      plan_title:
+        type: string
+      renewal_count:
+        type: integer
+      start_date:
+        type: string
+      status:
+        type: string
+    type: object
+  httpx.ErrorResponse:
+    properties:
+      code:
+        description: e.g., "PLAN_TITLE_EMPTY"
+        type: string
+      message:
+        description: Human-readable message
+        type: string
+      status:
+        description: '"error"'
+        type: string
+    type: object
+  httpx.StandardResponse:
+    properties:
+      data: {}
+      status:
+        description: '"success"'
+        type: string
+    type: object
+  interfaces.AdminCreateSubscriptionRequest:
+    properties:
+      auto_renew:
+        type: boolean
+      discount_applied:
+        description: percentage
+        maximum: 100
+        minimum: 0
+        type: integer
+      end_date:
+        description: optional; defaults to plan duration
+        type: string
+      payment_amount:
+        description: optional; if 0, use plan price
+        type: integer
+      plan_id:
+        type: integer
+      start_date:
+        description: optional; defaults to now
+        type: string
+      user_id:
+        type: string
+    required:
+    - plan_id
+    - user_id
+    type: object
+  interfaces.AdminExtendSubscriptionRequest:
+    properties:
+      days:
+        type: integer
+    required:
+    - days
+    type: object
+  interfaces.AdminUpdateSubscriptionRequest:
+    properties:
+      auto_renew:
+        type: boolean
+      discount_applied:
+        type: integer
+      end_date:
+        type: string
+      payment_amount:
+        type: integer
+      plan_id:
+        type: integer
+      start_date:
+        type: string
+    type: object
+  interfaces.CancelAutoRenewRequest:
+    type: object
+  interfaces.CreatePlanRequest:
+    properties:
+      allowed_roles:
+        items:
+          type: string
+        minItems: 1
+        type: array
+      auto_renew_default:
+        type: boolean
+      description:
+        type: string
+      price_amount:
+        type: integer
+      renewal_discount:
+        maximum: 100
+        minimum: 0
+        type: integer
+      title:
+        maxLength: 100
+        minLength: 3
+        type: string
+      type:
+        enum:
+        - monthly
+        - yearly
+        type: string
+    required:
+    - allowed_roles
+    - price_amount
+    - title
+    - type
+    type: object
+  interfaces.EnableAutoRenewRequest:
+    properties:
+      enabled:
+        type: boolean
+    type: object
+  interfaces.PurchaseRequest:
+    properties:
+      auto_renew:
+        type: boolean
+      plan_id:
+        type: integer
+    required:
+    - plan_id
+    type: object
+  interfaces.RenewRequest:
+    properties:
+      plan_id:
+        description: optional, if empty, use current plan
+        type: integer
+    type: object
+  interfaces.UpdatePlanRequest:
+    properties:
+      allowed_roles:
+        items:
+          type: string
+        minItems: 1
+        type: array
+      auto_renew_default:
+        type: boolean
+      description:
+        type: string
+      price_amount:
+        type: integer
+      renewal_discount:
+        maximum: 100
+        minimum: 0
+        type: integer
+      title:
+        maxLength: 100
+        minLength: 3
+        type: string
+      type:
+        enum:
+        - monthly
+        - yearly
+        type: string
+    required:
+    - allowed_roles
+    - price_amount
+    - title
+    - type
+    type: object
+host: localhost:8080
+info:
+  contact:
+    email: support@example.com
+    name: Support
+  description: |-
+    API for managing membership plans and subscriptions.
+    Authentication is handled by the API Gateway, which sets X-User-ID and X-User-Roles headers.
+  termsOfService: https://example.com/terms
+  title: Subscription Service API
+  version: "1.0"
+paths:
+  /admin/plans:
+    get:
+      consumes:
+      - application/json
+      description: Retrieves all plans (admin) or filters by role (user).
+      parameters:
+      - description: Filter by role (customer, seller_real, seller_legal)
+        in: query
+        name: role
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/application.PlanResponse'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: List plans
+      tags:
+      - Plan Management
+    post:
+      consumes:
+      - application/json
+      description: Admin creates a new plan with price, roles, and renewal discount.
+      parameters:
+      - description: Plan details
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/interfaces.CreatePlanRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.PlanResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Create a new membership plan
+      tags:
+      - Plan Management
+  /admin/plans/{id}:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.PlanResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Get a plan by ID
+      tags:
+      - Plan Management
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Updated plan data
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/interfaces.UpdatePlanRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.PlanResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Update an existing plan
+      tags:
+      - Plan Management
+  /admin/plans/{id}/deactivate:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Deactivation reason
+        in: body
+        name: request
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.PlanResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Deactivate a plan (soft delete)
+      tags:
+      - Plan Management
+  /admin/plans/{id}/restore:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: Plan ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.PlanResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Restore a deactivated plan
+      tags:
+      - Plan Management
+  /admin/plans/by-title:
+    get:
+      consumes:
+      - application/json
+      parameters:
+      - description: Plan title
+        in: query
+        name: title
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.PlanResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Get a plan by title
+      tags:
+      - Plan Management
+  /admin/subscriptions:
+    get:
+      consumes:
+      - application/json
+      description: Returns a paginated list of subscriptions, optionally filtered
+        by user, status, or plan.
+      parameters:
+      - description: Filter by user ID
+        in: query
+        name: user_id
+        type: string
+      - description: Filter by status
+        enum:
+        - active
+        - expired
+        - cancelled
+        - pending
+        in: query
+        name: status
+        type: string
+      - description: Filter by plan ID
+        in: query
+        name: plan_id
+        type: integer
+      - default: 1
+        description: Page number
+        in: query
+        name: page
+        type: integer
+      - default: 20
+        description: Page size
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.AdminListSubscriptionsResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: List subscriptions with filters (admin)
+      tags:
+      - Subscription Admin
+    post:
+      consumes:
+      - application/json
+      description: Admin creates a subscription with custom start/end dates, discount,
+        and payment amount.
+      parameters:
+      - description: Subscription details
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/interfaces.AdminCreateSubscriptionRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.AdminCreateSubscriptionResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Create subscription for a user (admin)
+      tags:
+      - Subscription Admin
+  /admin/subscriptions/{id}:
+    get:
+      consumes:
+      - application/json
+      description: Retrieves a subscription by its UUID.
+      parameters:
+      - description: Subscription UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.AdminSubscriptionResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Get subscription by ID (admin)
+      tags:
+      - Subscription Admin
+    put:
+      consumes:
+      - application/json
+      description: Updates one or more fields of a subscription.
+      parameters:
+      - description: Subscription UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Fields to update
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/interfaces.AdminUpdateSubscriptionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.AdminSubscriptionResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Update subscription (admin)
+      tags:
+      - Subscription Admin
+  /admin/subscriptions/{id}/cancel:
+    patch:
+      consumes:
+      - application/json
+      description: Manually cancels an active subscription.
+      parameters:
+      - description: Subscription UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.AdminSubscriptionResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Cancel subscription (admin)
+      tags:
+      - Subscription Admin
+  /admin/subscriptions/{id}/extend:
+    patch:
+      consumes:
+      - application/json
+      description: Adds a number of days to the subscription's end date.
+      parameters:
+      - description: Subscription UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Number of days to extend
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/interfaces.AdminExtendSubscriptionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.AdminSubscriptionResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Extend subscription by days (admin)
+      tags:
+      - Subscription Admin
+  /subscriptions/auto-renew/cancel:
+    post:
+      consumes:
+      - application/json
+      description: Disables automatic renewal for the user's active subscription.
+      parameters:
+      - description: Empty body (optional)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/interfaces.CancelAutoRenewRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.AdminSubscriptionResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Cancel auto-renewal
+      tags:
+      - Subscription (User)
+  /subscriptions/auto-renew/enable:
+    post:
+      consumes:
+      - application/json
+      description: Activates automatic renewal for the user's active subscription.
+      parameters:
+      - description: Enable request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/interfaces.EnableAutoRenewRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.AdminSubscriptionResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Enable auto-renewal
+      tags:
+      - Subscription (User)
+  /subscriptions/plans:
+    get:
+      consumes:
+      - application/json
+      description: Returns plans that match the user's roles.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/application.PlanListItemResponse'
+                  type: array
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: List available plans for user
+      tags:
+      - Subscription (User)
+  /subscriptions/purchase:
+    post:
+      consumes:
+      - application/json
+      description: Initiates a payment for a new subscription.
+      parameters:
+      - description: Purchase details
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/interfaces.PurchaseRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.PurchaseResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Purchase a subscription
+      tags:
+      - Subscription (User)
+  /subscriptions/renew:
+    post:
+      consumes:
+      - application/json
+      description: Initiates a renewal payment. Discount applied if within 7‑day window.
+      parameters:
+      - description: Renewal details (plan_id optional)
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/interfaces.RenewRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.PurchaseResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Manually renew a subscription
+      tags:
+      - Subscription (User)
+  /subscriptions/status:
+    get:
+      consumes:
+      - application/json
+      description: Returns the user's current subscription details, including expiry
+        and auto‑renew status.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/httpx.StandardResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/application.SubscriptionStatusResponse'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpx.ErrorResponse'
+      summary: Get current subscription status
+      tags:
+      - Subscription (User)
+schemes:
+- http
+- https
+swagger: "2.0"

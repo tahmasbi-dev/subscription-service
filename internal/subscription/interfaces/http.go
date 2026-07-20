@@ -62,9 +62,15 @@ func NewHTTPHandler(
 	}
 }
 
-// User‑facing endpoints
-
-// ListPlans handles GET /api/v1/subscriptions/plans
+// ListPlans godoc
+// @Summary      List available plans for user
+// @Description  Returns plans that match the user's roles.
+// @Tags         Subscription (User)
+// @Accept       json
+// @Produce      json
+// @Success      200 {object} httpx.StandardResponse{data=[]application.PlanListItemResponse}
+// @Failure      401 {object} httpx.ErrorResponse
+// @Router       /subscriptions/plans [get]
 func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 	reqLogger := logger.GetCtxLogger(c)
 
@@ -105,7 +111,227 @@ func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, plans)
 }
 
-// CreateSubscription handles POST /api/v1/admin/subscriptions
+// Purchase godoc
+// @Summary      Purchase a subscription
+// @Description  Initiates a payment for a new subscription.
+// @Tags         Subscription (User)
+// @Accept       json
+// @Produce      json
+// @Param        request body PurchaseRequest true "Purchase details"
+// @Success      201 {object} httpx.StandardResponse{data=application.PurchaseResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      409 {object} httpx.ErrorResponse
+// @Router       /subscriptions/purchase [post]
+func (h *HTTPHandler) Purchase(c fiber.Ctx) error {
+	userID, ok := c.Locals("user_id").(string)
+	if !ok || userID == "" {
+		return h.handleError(c, domain.ErrUnthorized)
+	}
+
+	var req PurchaseRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		return httpx.Error(c, fiber.StatusBadRequest, "INVALID_REQUEST_BODY", "ساختار بدنه نامعتبر است.")
+	}
+
+	cmd := application.PurchaseSubscriptionCommand{
+		UserID:    userID,
+		PlanID:    req.PlanID,
+		AutoRenew: req.AutoRenew,
+	}
+
+	resp, err := h.purchaseHandler.Handle(c.Context(), cmd)
+	if err != nil {
+		return h.handleError(c, err)
+	}
+
+	return httpx.Success(c, fiber.StatusCreated, resp)
+}
+
+// GetStatus godoc
+// @Summary      Get current subscription status
+// @Description  Returns the user's current subscription details, including expiry and auto‑renew status.
+// @Tags         Subscription (User)
+// @Accept       json
+// @Produce      json
+// @Success      200 {object} httpx.StandardResponse{data=application.SubscriptionStatusResponse}
+// @Failure      401 {object} httpx.ErrorResponse
+// @Router       /subscriptions/status [get]
+func (h *HTTPHandler) GetStatus(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "GetSubscriptionStatus")
+
+	userID, ok := c.Locals("user_id").(string)
+	if !ok || userID == "" {
+		reqLogger.Warn("missing user_id")
+		return h.handleError(c, domain.ErrUnthorized)
+	}
+	reqLogger = logger.WithUserID(reqLogger, userID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	cmd := application.GetUserSubscriptionStatusCommand{
+		UserID: userID,
+	}
+
+	view, err := h.getStatusHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Error("failed to get status", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	return httpx.Success(c, fiber.StatusOK, view)
+}
+
+// CancelAutoRenew godoc
+// @Summary      Cancel auto-renewal
+// @Description  Disables automatic renewal for the user's active subscription.
+// @Tags         Subscription (User)
+// @Accept       json
+// @Produce      json
+// @Param        request body CancelAutoRenewRequest false "Empty body (optional)"
+// @Success      200 {object} httpx.StandardResponse{data=application.AdminSubscriptionResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /subscriptions/auto-renew/cancel [post]
+func (h *HTTPHandler) CancelAutoRenew(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "CancelAutoRenew")
+
+	userID, ok := c.Locals("user_id").(string)
+	if !ok || userID == "" {
+		reqLogger.Warn("missing user_id")
+		return h.handleError(c, domain.ErrUnthorized)
+	}
+	reqLogger = logger.WithUserID(reqLogger, userID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	// Optionally parse body if needed, but we'll just use empty
+	var req CancelAutoRenewRequest
+	if err := c.Bind().JSON(&req); err != nil && err != fiber.ErrUnprocessableEntity {
+		// If body present but invalid, we can ignore or handle; but we don't require body.
+		// We'll just ignore if there's an error (since no required fields).
+	}
+
+	cmd := application.CancelAutoRenewCommand{
+		UserID: userID,
+	}
+
+	sub, err := h.cancelAutoRenewHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("cancel auto-renew failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	return httpx.Success(c, fiber.StatusOK, sub)
+}
+
+// EnableAutoRenew godoc
+// @Summary      Enable auto-renewal
+// @Description  Activates automatic renewal for the user's active subscription.
+// @Tags         Subscription (User)
+// @Accept       json
+// @Produce      json
+// @Param        request body EnableAutoRenewRequest true "Enable request"
+// @Success      200 {object} httpx.StandardResponse{data=application.AdminSubscriptionResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /subscriptions/auto-renew/enable [post]
+func (h *HTTPHandler) EnableAutoRenew(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "EnableAutoRenew")
+
+	userID, ok := c.Locals("user_id").(string)
+	if !ok || userID == "" {
+		reqLogger.Warn("missing user_id")
+		return h.handleError(c, domain.ErrUnthorized)
+	}
+	reqLogger = logger.WithUserID(reqLogger, userID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	var req EnableAutoRenewRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		reqLogger.Warn("invalid request body", slog.String("error", err.Error()))
+		return httpx.Error(c, fiber.StatusBadRequest, appError.ErrInvalidRequestBody, "ساختار درخواست نامعتبر است.")
+	}
+
+	// Note: The request contains 'Enabled' field, but the handler always enables.
+	// We could ignore it, or we could use it to decide enable/disable, but we have separate endpoints.
+	// We'll just pass the command.
+
+	cmd := application.EnableAutoRenewCommand{
+		UserID: userID,
+	}
+
+	sub, err := h.enableAutoRenewHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("enable auto-renew failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	return httpx.Success(c, fiber.StatusOK, sub)
+}
+
+// Renew godoc
+// @Summary      Manually renew a subscription
+// @Description  Initiates a renewal payment. Discount applied if within 7‑day window.
+// @Tags         Subscription (User)
+// @Accept       json
+// @Produce      json
+// @Param        request body RenewRequest true "Renewal details (plan_id optional)"
+// @Success      200 {object} httpx.StandardResponse{data=application.PurchaseResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /subscriptions/renew [post]
+func (h *HTTPHandler) Renew(c fiber.Ctx) error {
+	reqLogger := logger.GetCtxLogger(c)
+	reqLogger = logger.WithComponent(reqLogger, "http-handler")
+	reqLogger = logger.WithHandler(reqLogger, "RenewSubscription")
+
+	userID, ok := c.Locals("user_id").(string)
+	if !ok || userID == "" {
+		reqLogger.Warn("missing user_id")
+		return h.handleError(c, domain.ErrUnthorized)
+	}
+	reqLogger = logger.WithUserID(reqLogger, userID)
+
+	ctx := logger.WithContext(c.Context(), reqLogger)
+
+	var req RenewRequest
+	if err := c.Bind().JSON(&req); err != nil {
+		reqLogger.Warn("invalid request body", slog.String("error", err.Error()))
+		return httpx.Error(c, fiber.StatusBadRequest, appError.ErrInvalidRequestBody, "ساختار درخواست نامعتبر است.")
+	}
+
+	cmd := application.RenewSubscriptionCommand{
+		UserID: userID,
+		PlanID: req.PlanID,
+	}
+
+	resp, err := h.renewHandler.Handle(ctx, cmd)
+	if err != nil {
+		reqLogger.Warn("renew failed", slog.String("error", err.Error()))
+		return h.handleError(c, err)
+	}
+
+	return httpx.Success(c, fiber.StatusOK, resp)
+}
+
+// CreateSubscription godoc
+// @Summary      Create subscription for a user (admin)
+// @Description  Admin creates a subscription with custom start/end dates, discount, and payment amount.
+// @Tags         Subscription Admin
+// @Accept       json
+// @Produce      json
+// @Param        request body AdminCreateSubscriptionRequest true "Subscription details"
+// @Success      201 {object} httpx.StandardResponse{data=application.AdminCreateSubscriptionResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      403 {object} httpx.ErrorResponse
+// @Router       /admin/subscriptions [post]
 func (h *HTTPHandler) CreateSubscription(c fiber.Ctx) error {
 	reqLogger := logger.GetCtxLogger(c)
 
@@ -159,7 +385,17 @@ func (h *HTTPHandler) CreateSubscription(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusCreated, sub)
 }
 
-// GetSubscription handles GET /api/v1/admin/subscriptions/:id
+// GetSubscription godoc
+// @Summary      Get subscription by ID (admin)
+// @Description  Retrieves a subscription by its UUID.
+// @Tags         Subscription Admin
+// @Accept       json
+// @Produce      json
+// @Param        id path string true "Subscription UUID"
+// @Success      200 {object} httpx.StandardResponse{data=application.AdminSubscriptionResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/subscriptions/{id} [get]
 func (h *HTTPHandler) GetSubscription(c fiber.Ctx) error {
 	reqLogger := logger.GetCtxLogger(c)
 	reqLogger = logger.WithComponent(reqLogger, "http-handler")
@@ -192,7 +428,21 @@ func (h *HTTPHandler) GetSubscription(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, sub)
 }
 
-// ListSubscriptions handles GET /api/v1/admin/subscriptions
+// ListSubscriptions godoc
+// @Summary      List subscriptions with filters (admin)
+// @Description  Returns a paginated list of subscriptions, optionally filtered by user, status, or plan.
+// @Tags         Subscription Admin
+// @Accept       json
+// @Produce      json
+// @Param        user_id query string false "Filter by user ID"
+// @Param        status query string false "Filter by status" Enums(active, expired, cancelled, pending)
+// @Param        plan_id query int false "Filter by plan ID"
+// @Param        page query int false "Page number" default(1)
+// @Param        limit query int false "Page size" default(20) max(100)
+// @Success      200 {object} httpx.StandardResponse{data=application.AdminListSubscriptionsResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      403 {object} httpx.ErrorResponse
+// @Router       /admin/subscriptions [get]
 func (h *HTTPHandler) ListSubscriptions(c fiber.Ctx) error {
 	reqLogger := logger.GetCtxLogger(c)
 	reqLogger = logger.WithComponent(reqLogger, "http-handler")
@@ -248,7 +498,18 @@ func (h *HTTPHandler) ListSubscriptions(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, subs)
 }
 
-// UpdateSubscription handles PUT /api/v1/admin/subscriptions/:id
+// UpdateSubscription godoc
+// @Summary      Update subscription (admin)
+// @Description  Updates one or more fields of a subscription.
+// @Tags         Subscription Admin
+// @Accept       json
+// @Produce      json
+// @Param        id path string true "Subscription UUID"
+// @Param        request body AdminUpdateSubscriptionRequest true "Fields to update"
+// @Success      200 {object} httpx.StandardResponse{data=application.AdminSubscriptionResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/subscriptions/{id} [put]
 func (h *HTTPHandler) UpdateSubscription(c fiber.Ctx) error {
 	reqLogger := logger.GetCtxLogger(c)
 	reqLogger = logger.WithComponent(reqLogger, "http-handler")
@@ -308,7 +569,17 @@ func (h *HTTPHandler) UpdateSubscription(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, sub)
 }
 
-// CancelSubscription handles PATCH /api/v1/admin/subscriptions/:id/cancel
+// CancelSubscription godoc
+// @Summary      Cancel subscription (admin)
+// @Description  Manually cancels an active subscription.
+// @Tags         Subscription Admin
+// @Accept       json
+// @Produce      json
+// @Param        id path string true "Subscription UUID"
+// @Success      200 {object} httpx.StandardResponse{data=application.AdminSubscriptionResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/subscriptions/{id}/cancel [patch]
 func (h *HTTPHandler) CancelSubscription(c fiber.Ctx) error {
 	reqLogger := logger.GetCtxLogger(c)
 	reqLogger = logger.WithComponent(reqLogger, "http-handler")
@@ -342,7 +613,18 @@ func (h *HTTPHandler) CancelSubscription(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, sub)
 }
 
-// ExtendSubscription handles PATCH /api/v1/admin/subscriptions/:id/extend
+// ExtendSubscription godoc
+// @Summary      Extend subscription by days (admin)
+// @Description  Adds a number of days to the subscription's end date.
+// @Tags         Subscription Admin
+// @Accept       json
+// @Produce      json
+// @Param        id path string true "Subscription UUID"
+// @Param        request body AdminExtendSubscriptionRequest true "Number of days to extend"
+// @Success      200 {object} httpx.StandardResponse{data=application.AdminSubscriptionResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/subscriptions/{id}/extend [patch]
 func (h *HTTPHandler) ExtendSubscription(c fiber.Ctx) error {
 	reqLogger := logger.GetCtxLogger(c)
 	reqLogger = logger.WithComponent(reqLogger, "http-handler")
@@ -385,165 +667,4 @@ func (h *HTTPHandler) ExtendSubscription(c fiber.Ctx) error {
 	}
 
 	return httpx.Success(c, fiber.StatusOK, sub)
-}
-
-// Purchase handles POST /api/v1/subscriptions/purchase
-func (h *HTTPHandler) Purchase(c fiber.Ctx) error {
-	userID, ok := c.Locals("user_id").(string)
-	if !ok || userID == "" {
-		return h.handleError(c, domain.ErrUnthorized)
-	}
-
-	var req PurchaseRequest
-	if err := c.Bind().JSON(&req); err != nil {
-		return httpx.Error(c, fiber.StatusBadRequest, "INVALID_REQUEST_BODY", "ساختار بدنه نامعتبر است.")
-	}
-
-	cmd := application.PurchaseSubscriptionCommand{
-		UserID:    userID,
-		PlanID:    req.PlanID,
-		AutoRenew: req.AutoRenew,
-	}
-
-	resp, err := h.purchaseHandler.Handle(c.Context(), cmd)
-	if err != nil {
-		return h.handleError(c, err)
-	}
-
-	return httpx.Success(c, fiber.StatusCreated, resp)
-}
-
-// GetStatus handles GET /api/v1/subscriptions/status
-func (h *HTTPHandler) GetStatus(c fiber.Ctx) error {
-	reqLogger := logger.GetCtxLogger(c)
-	reqLogger = logger.WithComponent(reqLogger, "http-handler")
-	reqLogger = logger.WithHandler(reqLogger, "GetSubscriptionStatus")
-
-	userID, ok := c.Locals("user_id").(string)
-	if !ok || userID == "" {
-		reqLogger.Warn("missing user_id")
-		return h.handleError(c, domain.ErrUnthorized)
-	}
-	reqLogger = logger.WithUserID(reqLogger, userID)
-
-	ctx := logger.WithContext(c.Context(), reqLogger)
-
-	cmd := application.GetUserSubscriptionStatusCommand{
-		UserID: userID,
-	}
-
-	view, err := h.getStatusHandler.Handle(ctx, cmd)
-	if err != nil {
-		reqLogger.Error("failed to get status", slog.String("error", err.Error()))
-		return h.handleError(c, err)
-	}
-
-	return httpx.Success(c, fiber.StatusOK, view)
-}
-
-// CancelAutoRenew handles POST /api/v1/subscriptions/auto-renew/cancel
-func (h *HTTPHandler) CancelAutoRenew(c fiber.Ctx) error {
-	reqLogger := logger.GetCtxLogger(c)
-	reqLogger = logger.WithComponent(reqLogger, "http-handler")
-	reqLogger = logger.WithHandler(reqLogger, "CancelAutoRenew")
-
-	userID, ok := c.Locals("user_id").(string)
-	if !ok || userID == "" {
-		reqLogger.Warn("missing user_id")
-		return h.handleError(c, domain.ErrUnthorized)
-	}
-	reqLogger = logger.WithUserID(reqLogger, userID)
-
-	ctx := logger.WithContext(c.Context(), reqLogger)
-
-	// Optionally parse body if needed, but we'll just use empty
-	var req CancelAutoRenewRequest
-	if err := c.Bind().JSON(&req); err != nil && err != fiber.ErrUnprocessableEntity {
-		// If body present but invalid, we can ignore or handle; but we don't require body.
-		// We'll just ignore if there's an error (since no required fields).
-	}
-
-	cmd := application.CancelAutoRenewCommand{
-		UserID: userID,
-	}
-
-	sub, err := h.cancelAutoRenewHandler.Handle(ctx, cmd)
-	if err != nil {
-		reqLogger.Warn("cancel auto-renew failed", slog.String("error", err.Error()))
-		return h.handleError(c, err)
-	}
-
-	return httpx.Success(c, fiber.StatusOK, sub)
-}
-
-// EnableAutoRenew handles POST /api/v1/subscriptions/auto-renew/enable
-func (h *HTTPHandler) EnableAutoRenew(c fiber.Ctx) error {
-	reqLogger := logger.GetCtxLogger(c)
-	reqLogger = logger.WithComponent(reqLogger, "http-handler")
-	reqLogger = logger.WithHandler(reqLogger, "EnableAutoRenew")
-
-	userID, ok := c.Locals("user_id").(string)
-	if !ok || userID == "" {
-		reqLogger.Warn("missing user_id")
-		return h.handleError(c, domain.ErrUnthorized)
-	}
-	reqLogger = logger.WithUserID(reqLogger, userID)
-
-	ctx := logger.WithContext(c.Context(), reqLogger)
-
-	var req EnableAutoRenewRequest
-	if err := c.Bind().JSON(&req); err != nil {
-		reqLogger.Warn("invalid request body", slog.String("error", err.Error()))
-		return httpx.Error(c, fiber.StatusBadRequest, appError.ErrInvalidRequestBody, "ساختار درخواست نامعتبر است.")
-	}
-
-	// Note: The request contains 'Enabled' field, but the handler always enables.
-	// We could ignore it, or we could use it to decide enable/disable, but we have separate endpoints.
-	// We'll just pass the command.
-
-	cmd := application.EnableAutoRenewCommand{
-		UserID: userID,
-	}
-
-	sub, err := h.enableAutoRenewHandler.Handle(ctx, cmd)
-	if err != nil {
-		reqLogger.Warn("enable auto-renew failed", slog.String("error", err.Error()))
-		return h.handleError(c, err)
-	}
-
-	return httpx.Success(c, fiber.StatusOK, sub)
-}
-
-func (h *HTTPHandler) Renew(c fiber.Ctx) error {
-	reqLogger := logger.GetCtxLogger(c)
-	reqLogger = logger.WithComponent(reqLogger, "http-handler")
-	reqLogger = logger.WithHandler(reqLogger, "RenewSubscription")
-
-	userID, ok := c.Locals("user_id").(string)
-	if !ok || userID == "" {
-		reqLogger.Warn("missing user_id")
-		return h.handleError(c, domain.ErrUnthorized)
-	}
-	reqLogger = logger.WithUserID(reqLogger, userID)
-
-	ctx := logger.WithContext(c.Context(), reqLogger)
-
-	var req RenewRequest
-	if err := c.Bind().JSON(&req); err != nil {
-		reqLogger.Warn("invalid request body", slog.String("error", err.Error()))
-		return httpx.Error(c, fiber.StatusBadRequest, appError.ErrInvalidRequestBody, "ساختار درخواست نامعتبر است.")
-	}
-
-	cmd := application.RenewSubscriptionCommand{
-		UserID: userID,
-		PlanID: req.PlanID,
-	}
-
-	resp, err := h.renewHandler.Handle(ctx, cmd)
-	if err != nil {
-		reqLogger.Warn("renew failed", slog.String("error", err.Error()))
-		return h.handleError(c, err)
-	}
-
-	return httpx.Success(c, fiber.StatusOK, resp)
 }

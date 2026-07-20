@@ -12,4 +12,9 @@ migrate-status:
 migrate-create:
 	$(MIGRATE_CMD) create $(NAME) sql
 
+swag:
+	swag init -g cmd/api/main.go
+
+run:
+
 #migrate create -ext sql -dir migrations -seq <migration_name>

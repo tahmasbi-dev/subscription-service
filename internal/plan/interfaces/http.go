@@ -48,7 +48,18 @@ func NewHTTPHandler(
 	}
 }
 
-// CreatePlan handles POST /api/v1/admin/plans
+// CreatePlan godoc
+// @Summary      Create a new membership plan
+// @Description  Admin creates a new plan with price, roles, and renewal discount.
+// @Tags         Plan Management
+// @Accept       json
+// @Produce      json
+// @Param        request body CreatePlanRequest true "Plan details"
+// @Success      200 {object} httpx.StandardResponse{data=application.PlanResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      401 {object} httpx.ErrorResponse
+// @Failure      403 {object} httpx.ErrorResponse
+// @Router       /admin/plans [post]
 func (h *HTTPHandler) CreatePlan(c fiber.Ctx) error {
 	// Get base request logger (already has request_id, maybe user_id later)
 	reqLogger := logger.GetCtxLogger(c)
@@ -103,7 +114,17 @@ func (h *HTTPHandler) CreatePlan(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
-// ListPlans handles GET /api/v1/admin/plans (and also GET /plans?role=...)
+// ListPlans godoc
+// @Summary      List plans
+// @Description  Retrieves all plans (admin) or filters by role (user).
+// @Tags         Plan Management
+// @Accept       json
+// @Produce      json
+// @Param        role query string false "Filter by role (customer, seller_real, seller_legal)"
+// @Success      200 {object} httpx.StandardResponse{data=[]application.PlanResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      401 {object} httpx.ErrorResponse
+// @Router       /admin/plans [get]
 func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 	// Get request-scoped logger
 	reqLogger := logger.GetCtxLogger(c)
@@ -150,7 +171,16 @@ func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, plans)
 }
 
-// GetPlan handles GET /api/v1/admin/plans/:id
+// GetPlan godoc
+// @Summary      Get a plan by ID
+// @Tags         Plan Management
+// @Accept       json
+// @Produce      json
+// @Param        id path int true "Plan ID"
+// @Success      200 {object} httpx.StandardResponse{data=application.PlanResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/plans/{id} [get]
 func (h *HTTPHandler) GetPlan(c fiber.Ctx) error {
 	// Get request-scoped logger
 	reqLogger := logger.GetCtxLogger(c)
@@ -202,7 +232,16 @@ func (h *HTTPHandler) GetPlan(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
-// GetPlanByTitle handles GET /api/v1/admin/plans/by-title?title=...
+// GetPlanByTitle godoc
+// @Summary      Get a plan by title
+// @Tags         Plan Management
+// @Accept       json
+// @Produce      json
+// @Param        title query string true "Plan title"
+// @Success      200 {object} httpx.StandardResponse{data=application.PlanResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/plans/by-title [get]
 func (h *HTTPHandler) GetPlanByTitle(c fiber.Ctx) error {
 	// Get request-scoped logger
 	reqLogger := logger.GetCtxLogger(c)
@@ -245,7 +284,17 @@ func (h *HTTPHandler) GetPlanByTitle(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
-// UpdatePlan handles PUT /api/v1/admin/plans/:id
+// UpdatePlan godoc
+// @Summary      Update an existing plan
+// @Tags         Plan Management
+// @Accept       json
+// @Produce      json
+// @Param        id path int true "Plan ID"
+// @Param        request body UpdatePlanRequest true "Updated plan data"
+// @Success      200 {object} httpx.StandardResponse{data=application.PlanResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/plans/{id} [put]
 func (h *HTTPHandler) UpdatePlan(c fiber.Ctx) error {
 	// Get request-scoped logger
 	reqLogger := logger.GetCtxLogger(c)
@@ -316,7 +365,17 @@ func (h *HTTPHandler) UpdatePlan(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
-// DeactivatePlan handles PATCH /api/v1/admin/plans/:id/deactivate
+// DeactivatePlan godoc
+// @Summary      Deactivate a plan (soft delete)
+// @Tags         Plan Management
+// @Accept       json
+// @Produce      json
+// @Param        id path int true "Plan ID"
+// @Param        request body object false "Deactivation reason" example({"reason":"no longer needed"})
+// @Success      200 {object} httpx.StandardResponse{data=application.PlanResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/plans/{id}/deactivate [patch]
 func (h *HTTPHandler) DeactivatePlan(c fiber.Ctx) error {
 	// Get request-scoped logger
 	reqLogger := logger.GetCtxLogger(c)
@@ -378,7 +437,16 @@ func (h *HTTPHandler) DeactivatePlan(c fiber.Ctx) error {
 	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
-// RestorePlan handles PATCH /api/v1/admin/plans/:id/restore
+// RestorePlan godoc
+// @Summary      Restore a deactivated plan
+// @Tags         Plan Management
+// @Accept       json
+// @Produce      json
+// @Param        id path int true "Plan ID"
+// @Success      200 {object} httpx.StandardResponse{data=application.PlanResponse}
+// @Failure      400 {object} httpx.ErrorResponse
+// @Failure      404 {object} httpx.ErrorResponse
+// @Router       /admin/plans/{id}/restore [patch]
 func (h *HTTPHandler) RestorePlan(c fiber.Ctx) error {
 	// Get request-scoped logger
 	reqLogger := logger.GetCtxLogger(c)

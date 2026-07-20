@@ -1,11 +1,12 @@
 package router
 
 import (
-	"github.com/gofiber/fiber/v3"
-
+	_ "subscription-service/docs"
 	"subscription-service/internal/common/middleware"
 	planHandler "subscription-service/internal/plan/interfaces"
 	subHandler "subscription-service/internal/subscription/interfaces"
+
+	"github.com/gofiber/fiber/v3"
 )
 
 // Setup configures all routes for the application.
@@ -14,6 +15,45 @@ func Setup(
 	planHTTP *planHandler.HTTPHandler,
 	subHTTP *subHandler.HTTPHandler,
 ) {
+
+	// Swagger documentation
+
+	// Serve the swagger.json file
+	app.Get("/docs/swagger.json", func(c fiber.Ctx) error {
+		return c.SendFile("./docs/swagger.json")
+	})
+
+	// Serve Swagger UI HTML
+	app.Get("/swagger", func(c fiber.Ctx) error {
+		html := `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Subscription Service API</title>
+  <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <style>
+    body { margin: 0; padding: 0; }
+  </style>
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script>
+    window.onload = function() {
+      SwaggerUIBundle({
+        url: "/docs/swagger.json",
+        dom_id: "#swagger-ui",
+        presets: [SwaggerUIBundle.presets.apis],
+        layout: "BaseLayout",
+        deepLinking: true
+      });
+    };
+  </script>
+</body>
+</html>`
+		return c.Type("html").SendString(html)
+	})
+
 	api := app.Group("/api")
 
 	// health check
