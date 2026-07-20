@@ -1,26 +1,28 @@
 package domain
 
 import (
+	"fmt"
 	"time"
 )
 
 // Subscription is the aggregate root for user subscriptions.
 type Subscription struct {
-	ID               string
-	UserID           string
-	PlanID           int64
-	Status           SubscriptionStatus
-	StartDate        time.Time
-	EndDate          time.Time
-	AutoRenewEnabled bool
-	RenewalCount     int
-	LastRenewalDate  time.Time
-	PaymentAmount    int64
-	DiscountApplied  int
-	CancelledAt      *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	events           []DomainEvent
+	ID                   string
+	UserID               string
+	PlanID               int64
+	Status               SubscriptionStatus
+	StartDate            time.Time
+	EndDate              time.Time
+	AutoRenewEnabled     bool
+	RenewalCount         int
+	LastRenewalDate      time.Time
+	PaymentAmount        int64
+	PaymentTransactionID string
+	DiscountApplied      int
+	CancelledAt          *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	events               []DomainEvent
 }
 
 // NewSubscription creates a pending subscription (before payment).
@@ -45,12 +47,28 @@ func NewSubscription(userID string, planID int64, autoRenewEnabled bool) (*Subsc
 	}, nil
 }
 
+// SetPaymentTransactionID sets the payment transaction ID (called after payment creation).
+func (s *Subscription) SetPaymentTransactionID(txID string) {
+	s.PaymentTransactionID = txID
+	s.UpdatedAt = time.Now()
+}
+
+// MarkAsFailed transitions a pending subscription to cancelled.
+func (s *Subscription) MarkAsFailed(reason string) error {
+	if s.Status != StatusPending {
+		return fmt.Errorf("only pending subscriptions can be marked as failed")
+	}
+	s.Status = StatusCancelled
+	s.UpdatedAt = time.Now()
+	s.AddEvent(NewSubscriptionFailedEvent(s.ID, reason))
+	return nil
+}
+
 // SetID sets the aggregate ID (called by repository after insert).
 func (s *Subscription) SetID(id string) {
 	s.ID = id
 }
 
-// Activate confirms payment and activates the subscription.
 func (s *Subscription) Activate(duration Duration, paymentAmount int64) error {
 	if s.Status != StatusPending {
 		return ErrInvalidSubscriptionStatus
@@ -65,14 +83,13 @@ func (s *Subscription) Activate(duration Duration, paymentAmount int64) error {
 	s.EndDate = now.AddDate(0, 0, duration.Days)
 	s.PaymentAmount = paymentAmount
 	s.DiscountApplied = 0
+	s.PaymentTransactionID = "" // clear after activation
 	s.UpdatedAt = now
 
 	s.AddEvent(NewSubscriptionPurchasedEvent(s.ID, s.UserID, s.PlanID, paymentAmount))
 	return nil
 }
 
-// Renew extends the subscription based on the plan duration.
-// The new end date is calculated from the existing end date (not from now).
 func (s *Subscription) Renew(duration Duration, paymentAmount int64, discountPercent int) error {
 	if s.Status != StatusActive {
 		return ErrSubscriptionNotActive
@@ -82,13 +99,12 @@ func (s *Subscription) Renew(duration Duration, paymentAmount int64, discountPer
 	}
 
 	newEndDate := s.EndDate.AddDate(0, 0, duration.Days)
-
-	s.Status = StatusActive // remains active
 	s.EndDate = newEndDate
 	s.RenewalCount++
 	s.LastRenewalDate = time.Now()
 	s.PaymentAmount = paymentAmount
 	s.DiscountApplied = discountPercent
+	s.PaymentTransactionID = "" // clear after renewal
 	s.UpdatedAt = time.Now()
 
 	s.AddEvent(NewSubscriptionRenewedEvent(s.ID, newEndDate, paymentAmount, discountPercent))
@@ -266,9 +282,12 @@ func (s *Subscription) AdminUpdateAutoRenew(enabled bool, updatedBy string) erro
 	return nil
 }
 
-// ------------------------------------------------------------------------
+// AddReminderEvent adds an expiring reminder event without changing subscription state.
+func (s *Subscription) AddReminderEvent(daysRemaining int, planTitle string, discount int) {
+	s.AddEvent(NewSubscriptionExpiringReminderEvent(s.ID, s.UserID, daysRemaining, planTitle, discount))
+}
+
 // Domain Event handling
-// ------------------------------------------------------------------------
 
 func (s *Subscription) AddEvent(event DomainEvent) {
 	s.events = append(s.events, event)

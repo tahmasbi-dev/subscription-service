@@ -65,11 +65,16 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 			Return(validPlanView, nil)
 
 		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
-		resultSub, resultPlan, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
-		assert.Equal(t, sub, resultSub)
-		assert.Equal(t, validPlanView, resultPlan)
+		assert.NotNil(t, resp)
+		assert.Equal(t, sub.ID, resp.ID)
+		assert.Equal(t, sub.UserID, resp.UserID)
+		assert.Equal(t, sub.PlanID, resp.PlanID)
+		assert.Equal(t, sub.Status.String(), resp.Status)
+		assert.Equal(t, validPlanView.Title, resp.PlanTitle)
+		assert.Equal(t, sub.PaymentAmount, resp.PaymentAmount)
 	})
 
 	t.Run("error – subscription not found", func(t *testing.T) {
@@ -85,11 +90,10 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 			Return(nil, domain.ErrSubscriptionNotFound)
 
 		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
-		resultSub, resultPlan, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.ErrorIs(t, err, domain.ErrSubscriptionNotFound)
-		assert.Nil(t, resultSub)
-		assert.Nil(t, resultPlan)
+		assert.Nil(t, resp)
 	})
 
 	t.Run("error – repository GetByID fails with generic error", func(t *testing.T) {
@@ -106,12 +110,11 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 			Return(nil, dbErr)
 
 		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
-		resultSub, resultPlan, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, dbErr)
-		assert.Nil(t, resultSub)
-		assert.Nil(t, resultPlan)
+		assert.Nil(t, resp)
 	})
 
 	t.Run("error – plan not found after subscription found", func(t *testing.T) {
@@ -132,11 +135,10 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 			Return(nil, domain.ErrPlanNotFound)
 
 		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
-		resultSub, resultPlan, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.ErrorIs(t, err, domain.ErrPlanNotFound)
-		assert.Nil(t, resultSub)
-		assert.Nil(t, resultPlan)
+		assert.Nil(t, resp)
 	})
 
 	t.Run("error – plan reader fails with generic error", func(t *testing.T) {
@@ -158,11 +160,10 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 			Return(nil, planErr)
 
 		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
-		resultSub, resultPlan, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, planErr)
-		assert.Nil(t, resultSub)
-		assert.Nil(t, resultPlan)
+		assert.Nil(t, resp)
 	})
 }

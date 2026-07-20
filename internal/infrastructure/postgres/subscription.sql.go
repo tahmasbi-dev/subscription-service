@@ -37,7 +37,7 @@ const GetActiveSubscriptionByUserID = `-- name: GetActiveSubscriptionByUserID :o
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -62,6 +62,7 @@ func (q *Queries) GetActiveSubscriptionByUserID(ctx context.Context, userID stri
 		&i.RenewalCount,
 		&i.LastRenewalDate,
 		&i.PaymentAmount,
+		&i.PaymentTransactionID,
 		&i.DiscountApplied,
 		&i.CancelledAt,
 		&i.CreatedAt,
@@ -78,7 +79,7 @@ const GetLatestSubscriptionByUserID = `-- name: GetLatestSubscriptionByUserID :o
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -102,6 +103,7 @@ func (q *Queries) GetLatestSubscriptionByUserID(ctx context.Context, userID stri
 		&i.RenewalCount,
 		&i.LastRenewalDate,
 		&i.PaymentAmount,
+		&i.PaymentTransactionID,
 		&i.DiscountApplied,
 		&i.CancelledAt,
 		&i.CreatedAt,
@@ -118,7 +120,7 @@ const GetSubscriptionByID = `-- name: GetSubscriptionByID :one
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -140,6 +142,7 @@ func (q *Queries) GetSubscriptionByID(ctx context.Context, id pgtype.UUID) (Subs
 		&i.RenewalCount,
 		&i.LastRenewalDate,
 		&i.PaymentAmount,
+		&i.PaymentTransactionID,
 		&i.DiscountApplied,
 		&i.CancelledAt,
 		&i.CreatedAt,
@@ -156,7 +159,7 @@ const ListAutoRenewDue = `-- name: ListAutoRenewDue :many
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -187,6 +190,7 @@ func (q *Queries) ListAutoRenewDue(ctx context.Context) ([]Subscription, error) 
 			&i.RenewalCount,
 			&i.LastRenewalDate,
 			&i.PaymentAmount,
+			&i.PaymentTransactionID,
 			&i.DiscountApplied,
 			&i.CancelledAt,
 			&i.CreatedAt,
@@ -210,7 +214,7 @@ const ListExpiringInDays = `-- name: ListExpiringInDays :many
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -240,6 +244,61 @@ func (q *Queries) ListExpiringInDays(ctx context.Context, dollar_1 int32) ([]Sub
 			&i.RenewalCount,
 			&i.LastRenewalDate,
 			&i.PaymentAmount,
+			&i.PaymentTransactionID,
+			&i.DiscountApplied,
+			&i.CancelledAt,
+			&i.CreatedAt,
+			&i.CreatedBy,
+			&i.UpdatedAt,
+			&i.UpdatedBy,
+			&i.DeletedAt,
+			&i.DeletedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ListPendingOlderThan = `-- name: ListPendingOlderThan :many
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, payment_transaction_id, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
+FROM subscription
+WHERE status = 'pending'
+  AND deleted_at IS NULL
+  AND created_at < $1
+ORDER BY created_at ASC
+`
+
+func (q *Queries) ListPendingOlderThan(ctx context.Context, createdAt pgtype.Timestamptz) ([]Subscription, error) {
+	rows, err := q.db.Query(ctx, ListPendingOlderThan, createdAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Subscription{}
+	for rows.Next() {
+		var i Subscription
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.PlanID,
+			&i.Status,
+			&i.StartDate,
+			&i.EndDate,
+			&i.AutoRenewEnabled,
+			&i.RenewalCount,
+			&i.LastRenewalDate,
+			&i.PaymentAmount,
+			&i.PaymentTransactionID,
 			&i.DiscountApplied,
 			&i.CancelledAt,
 			&i.CreatedAt,
@@ -263,7 +322,7 @@ const ListSubscriptionsByStatusAndEndDate = `-- name: ListSubscriptionsByStatusA
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -298,6 +357,7 @@ func (q *Queries) ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg L
 			&i.RenewalCount,
 			&i.LastRenewalDate,
 			&i.PaymentAmount,
+			&i.PaymentTransactionID,
 			&i.DiscountApplied,
 			&i.CancelledAt,
 			&i.CreatedAt,
@@ -321,7 +381,7 @@ const ListSubscriptionsWithFilters = `-- name: ListSubscriptionsWithFilters :man
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -367,6 +427,7 @@ func (q *Queries) ListSubscriptionsWithFilters(ctx context.Context, arg ListSubs
 			&i.RenewalCount,
 			&i.LastRenewalDate,
 			&i.PaymentAmount,
+			&i.PaymentTransactionID,
 			&i.DiscountApplied,
 			&i.CancelledAt,
 			&i.CreatedAt,
@@ -390,13 +451,13 @@ const UpsertSubscription = `-- name: UpsertSubscription :one
 INSERT INTO subscription (
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id , discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 ) VALUES (
              COALESCE($1, uuid_generate_v4()),  -- if ID is NULL/invalid, generate new UUID
              $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-             $13, $14, $15, $16, $17, $18
+             $13, $14, $15, $16, $17, $18,$19
          ) ON CONFLICT (id) DO UPDATE SET
     user_id = EXCLUDED.user_id,
     plan_id = EXCLUDED.plan_id,
@@ -407,34 +468,36 @@ INSERT INTO subscription (
     renewal_count = EXCLUDED.renewal_count,
     last_renewal_date = EXCLUDED.last_renewal_date,
     payment_amount = EXCLUDED.payment_amount,
+    payment_transaction_id  = EXCLUDED.payment_transaction_id,
     discount_applied = EXCLUDED.discount_applied,
     cancelled_at = EXCLUDED.cancelled_at,
     updated_at = NOW(),
     updated_by = EXCLUDED.updated_by,
     deleted_at = EXCLUDED.deleted_at,
     deleted_by = EXCLUDED.deleted_by
-    RETURNING id, user_id, plan_id, status, start_date, end_date, auto_renew_enabled, renewal_count, last_renewal_date, payment_amount, discount_applied, cancelled_at, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by
+    RETURNING id, user_id, plan_id, status, start_date, end_date, auto_renew_enabled, renewal_count, last_renewal_date, payment_amount, payment_transaction_id, discount_applied, cancelled_at, created_at, created_by, updated_at, updated_by, deleted_at, deleted_by
 `
 
 type UpsertSubscriptionParams struct {
-	Column1          interface{}        `json:"column_1"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	CreatedBy        pgtype.Text        `json:"created_by"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-	UpdatedBy        pgtype.Text        `json:"updated_by"`
-	DeletedAt        pgtype.Timestamptz `json:"deleted_at"`
-	DeletedBy        pgtype.Text        `json:"deleted_by"`
+	Column1              interface{}        `json:"column_1"`
+	UserID               string             `json:"user_id"`
+	PlanID               int64              `json:"plan_id"`
+	Status               string             `json:"status"`
+	StartDate            pgtype.Timestamptz `json:"start_date"`
+	EndDate              pgtype.Timestamptz `json:"end_date"`
+	AutoRenewEnabled     bool               `json:"auto_renew_enabled"`
+	RenewalCount         int32              `json:"renewal_count"`
+	LastRenewalDate      pgtype.Timestamptz `json:"last_renewal_date"`
+	PaymentAmount        pgtype.Int8        `json:"payment_amount"`
+	PaymentTransactionID pgtype.Text        `json:"payment_transaction_id"`
+	DiscountApplied      int32              `json:"discount_applied"`
+	CancelledAt          pgtype.Timestamptz `json:"cancelled_at"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	CreatedBy            pgtype.Text        `json:"created_by"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	UpdatedBy            pgtype.Text        `json:"updated_by"`
+	DeletedAt            pgtype.Timestamptz `json:"deleted_at"`
+	DeletedBy            pgtype.Text        `json:"deleted_by"`
 }
 
 func (q *Queries) UpsertSubscription(ctx context.Context, arg UpsertSubscriptionParams) (Subscription, error) {
@@ -449,6 +512,7 @@ func (q *Queries) UpsertSubscription(ctx context.Context, arg UpsertSubscription
 		arg.RenewalCount,
 		arg.LastRenewalDate,
 		arg.PaymentAmount,
+		arg.PaymentTransactionID,
 		arg.DiscountApplied,
 		arg.CancelledAt,
 		arg.CreatedAt,
@@ -470,6 +534,7 @@ func (q *Queries) UpsertSubscription(ctx context.Context, arg UpsertSubscription
 		&i.RenewalCount,
 		&i.LastRenewalDate,
 		&i.PaymentAmount,
+		&i.PaymentTransactionID,
 		&i.DiscountApplied,
 		&i.CancelledAt,
 		&i.CreatedAt,

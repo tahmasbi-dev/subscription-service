@@ -33,7 +33,7 @@ func NewAdminCancelSubscriptionHandler(
 	}
 }
 
-func (h *AdminCancelSubscriptionHandler) Handle(ctx context.Context, cmd AdminCancelSubscriptionCommand) (*domain.Subscription, error) {
+func (h *AdminCancelSubscriptionHandler) Handle(ctx context.Context, cmd AdminCancelSubscriptionCommand) (*AdminSubscriptionResponse, error) {
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
 	log = logger.WithHandler(log, "AdminCancelSubscription")
@@ -61,7 +61,7 @@ func (h *AdminCancelSubscriptionHandler) Handle(ctx context.Context, cmd AdminCa
 	}
 
 	// Apply domain cancellation.
-	if err := sub.Cancel(); err != nil {
+	if err = sub.Cancel(); err != nil {
 		log.Warn("domain cancel failed", slog.String("error", err.Error()))
 		return nil, err
 	}
@@ -104,5 +104,8 @@ func (h *AdminCancelSubscriptionHandler) Handle(ctx context.Context, cmd AdminCa
 	}
 
 	log.Info("subscription cancelled successfully", slog.String("sub_id", saved.ID))
-	return saved, nil
+
+	resp := ToAdminSubscriptionResponse(saved)
+
+	return resp, nil
 }

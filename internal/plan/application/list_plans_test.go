@@ -23,39 +23,85 @@ func TestListPlansHandler_Handle(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Prepare some dummy domain plans for assertions.
-	plans := []*domain.Plan{
-		{ID: 1, Title: "Plan A"},
-		{ID: 2, Title: "Plan B"},
+	// Helper: create a domain plan with realistic data.
+	createDomainPlan := func(id int64, title string) *domain.Plan {
+		money, _ := domain.NewMoney(10000, "IRR")
+		discount, _ := domain.NewDiscountPercent(10)
+		plan, _ := domain.NewPlan(
+			title,
+			domain.PlanTypeMonthly,
+			money,
+			[]string{"customer"},
+			discount,
+			true,
+			"test description",
+			"admin-123",
+		)
+		plan.SetID(id)
+		return plan
+	}
+
+	// Helper: convert domain plans to expected responses.
+	toExpectedResponse := func(p *domain.Plan) *PlanResponse {
+		return ToPlanResponse(p)
 	}
 
 	t.Run("returns all plans when no role provided", func(t *testing.T) {
 		mockRepo := mocks.NewMockRepository(ctrl)
 		handler := NewListPlansHandler(mockRepo, testLogger)
 
-		cmd := ListPlansCommand{Role: nil} // Role is []string; empty slice
+		domainPlans := []*domain.Plan{
+			createDomainPlan(1, "Plan A"),
+			createDomainPlan(2, "Plan B"),
+		}
+		expectedResponses := make([]*PlanResponse, len(domainPlans))
+		for i, p := range domainPlans {
+			expectedResponses[i] = toExpectedResponse(p)
+		}
+
+		cmd := ListPlansCommand{Role: nil}
 		mockRepo.EXPECT().
 			ListAll(ctx).
-			Return(plans, nil)
+			Return(domainPlans, nil)
 
 		result, err := handler.Handle(ctx, cmd)
 		require.NoError(t, err)
-		assert.Equal(t, plans, result)
+		assert.Len(t, result, len(expectedResponses))
+		for i, got := range result {
+			assert.Equal(t, expectedResponses[i].ID, got.ID)
+			assert.Equal(t, expectedResponses[i].Title, got.Title)
+			assert.Equal(t, expectedResponses[i].Type, got.Type)
+			assert.Equal(t, expectedResponses[i].PriceAmount, got.PriceAmount)
+			// ... check other fields if needed
+		}
 	})
 
 	t.Run("returns filtered plans when role provided", func(t *testing.T) {
 		mockRepo := mocks.NewMockRepository(ctrl)
 		handler := NewListPlansHandler(mockRepo, testLogger)
 
+		domainPlans := []*domain.Plan{
+			createDomainPlan(1, "Plan A"),
+			createDomainPlan(2, "Plan B"),
+		}
+		expectedResponses := make([]*PlanResponse, len(domainPlans))
+		for i, p := range domainPlans {
+			expectedResponses[i] = toExpectedResponse(p)
+		}
+
 		role := []string{"customer"}
 		cmd := ListPlansCommand{Role: role}
 		mockRepo.EXPECT().
 			ListByRoles(ctx, role).
-			Return(plans, nil)
+			Return(domainPlans, nil)
 
 		result, err := handler.Handle(ctx, cmd)
 		require.NoError(t, err)
-		assert.Equal(t, plans, result)
+		assert.Len(t, result, len(expectedResponses))
+		for i, got := range result {
+			assert.Equal(t, expectedResponses[i].ID, got.ID)
+			assert.Equal(t, expectedResponses[i].Title, got.Title)
+		}
 	})
 
 	t.Run("returns error when ListAll fails", func(t *testing.T) {

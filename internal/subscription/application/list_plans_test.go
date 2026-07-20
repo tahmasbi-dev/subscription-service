@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"subscription-service/internal/subscription/infrastructure"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +16,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"subscription-service/internal/subscription/application/mocks"
+	"subscription-service/internal/subscription/infrastructure"
 )
 
 func TestListPlansHandler_Handle(t *testing.T) {
@@ -27,7 +27,7 @@ func TestListPlansHandler_Handle(t *testing.T) {
 	ctx := context.Background()
 
 	// Sample PlanView instances for assertions.
-	expectedPlans := []*infrastructure.PlanView{
+	planViews := []*infrastructure.PlanView{
 		{
 			ID:               1,
 			Title:            "Basic Plan",
@@ -52,6 +52,12 @@ func TestListPlansHandler_Handle(t *testing.T) {
 		},
 	}
 
+	// Convert to expected responses using ToPlanResponse.
+	expectedResponses := make([]*PlanListItemResponse, len(planViews))
+	for i, pv := range planViews {
+		expectedResponses[i] = ToPlanResponse(pv)
+	}
+
 	t.Run("returns nil, nil when no roles provided", func(t *testing.T) {
 		mockReader := mocks.NewMockPlanReader(ctrl)
 		handler := NewListPlansHandler(mockReader, testLogger)
@@ -73,12 +79,13 @@ func TestListPlansHandler_Handle(t *testing.T) {
 
 		mockReader.EXPECT().
 			ListByRoles(ctx, roles).
-			Return(expectedPlans, nil)
+			Return(planViews, nil)
 
 		plans, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
-		assert.Equal(t, expectedPlans, plans)
+		// Compare the response with expected responses.
+		assert.Equal(t, expectedResponses, plans)
 	})
 
 	t.Run("returns error when reader fails", func(t *testing.T) {
@@ -113,6 +120,7 @@ func TestListPlansHandler_Handle(t *testing.T) {
 		plans, err := handler.Handle(ctx, cmd)
 
 		assert.NoError(t, err)
+		// Expect an empty slice, not nil.
 		assert.Empty(t, plans)
 	})
 }

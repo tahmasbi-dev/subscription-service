@@ -100,8 +100,7 @@ func (h *HTTPHandler) CreatePlan(c fiber.Ctx) error {
 		slog.String("title", plan.Title),
 	)
 
-	resp := h.toPlanResponse(plan)
-	return httpx.Success(c, fiber.StatusOK, resp)
+	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
 // ListPlans handles GET /api/v1/admin/plans (and also GET /plans?role=...)
@@ -148,11 +147,7 @@ func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 		slog.String("role", role),
 	)
 
-	resp := make([]PlanResponse, len(plans))
-	for i, p := range plans {
-		resp[i] = h.toPlanResponse(p)
-	}
-	return httpx.Success(c, fiber.StatusOK, resp)
+	return httpx.Success(c, fiber.StatusOK, plans)
 }
 
 // GetPlan handles GET /api/v1/admin/plans/:id
@@ -204,8 +199,7 @@ func (h *HTTPHandler) GetPlan(c fiber.Ctx) error {
 		slog.String("title", plan.Title),
 	)
 
-	resp := h.toPlanResponse(plan)
-	return httpx.Success(c, fiber.StatusOK, resp)
+	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
 // GetPlanByTitle handles GET /api/v1/admin/plans/by-title?title=...
@@ -248,8 +242,7 @@ func (h *HTTPHandler) GetPlanByTitle(c fiber.Ctx) error {
 		slog.String("title", plan.Title),
 	)
 
-	resp := h.toPlanResponse(plan)
-	return httpx.Success(c, fiber.StatusOK, resp)
+	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
 // UpdatePlan handles PUT /api/v1/admin/plans/:id
@@ -320,8 +313,7 @@ func (h *HTTPHandler) UpdatePlan(c fiber.Ctx) error {
 		slog.String("title", plan.Title),
 	)
 
-	resp := h.toPlanResponse(plan)
-	return httpx.Success(c, fiber.StatusOK, resp)
+	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
 // DeactivatePlan handles PATCH /api/v1/admin/plans/:id/deactivate
@@ -383,8 +375,7 @@ func (h *HTTPHandler) DeactivatePlan(c fiber.Ctx) error {
 		slog.String("title", plan.Title),
 	)
 
-	resp := h.toPlanResponse(plan)
-	return httpx.Success(c, fiber.StatusOK, resp)
+	return httpx.Success(c, fiber.StatusOK, plan)
 }
 
 // RestorePlan handles PATCH /api/v1/admin/plans/:id/restore
@@ -435,6 +426,5 @@ func (h *HTTPHandler) RestorePlan(c fiber.Ctx) error {
 		slog.String("title", plan.Title),
 	)
 
-	resp := h.toPlanResponse(plan)
-	return httpx.Success(c, fiber.StatusOK, resp)
+	return httpx.Success(c, fiber.StatusOK, plan)
 }

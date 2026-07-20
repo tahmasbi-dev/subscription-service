@@ -21,8 +21,7 @@ func TestSubscriptionRepo_Save(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	pool, cleanup := testutil.SetupPostgres(t)
-	defer cleanup()
+	pool, _ := testutil.SetupPostgres(t)
 
 	queries := postgres.New(pool)
 	planRepo := planInfra.NewPlanRepository(queries)

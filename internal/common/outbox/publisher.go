@@ -5,14 +5,23 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"subscription-service/internal/common/eventbus"
+
+	"github.com/jackc/pgx/v5"
 )
 
+//go:generate go run go.uber.org/mock/mockgen@latest -destination=../mocks/mock_transaction_starter.go -package=mocks . TransactionStarter
+//go:generate go run go.uber.org/mock/mockgen@latest -destination=../mocks/mock_pgx_tx.go -package=mocks github.com/jackc/pgx/v5 Tx
+
+const maxRetries = 3
+
+// TransactionStarter abstracts the database transaction creation.
+type TransactionStarter interface {
+	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
+}
+
 type Publisher struct {
-	db        *pgxpool.Pool
+	db        TransactionStarter
 	repo      Repository
 	broker    eventbus.MessageBroker
 	interval  time.Duration
@@ -23,7 +32,7 @@ type Publisher struct {
 }
 
 func NewOutboxPublisher(
-	db *pgxpool.Pool,
+	db TransactionStarter,
 	repo Repository,
 	broker eventbus.MessageBroker,
 	interval time.Duration,
@@ -53,7 +62,7 @@ func (p *Publisher) Start(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			p.publishBatch(ctx)
+			p.PublishBatch(ctx)
 		case <-p.stopCh:
 			p.logger.Info("outbox publisher stopping (stop signal)")
 			return
@@ -69,7 +78,7 @@ func (p *Publisher) Stop() {
 	close(p.stopCh)
 }
 
-func (p *Publisher) publishBatch(ctx context.Context) {
+func (p *Publisher) PublishBatch(ctx context.Context) {
 	// 1. Lock pending messages
 	messages, err := p.repo.LockMessages(ctx, p.workerID, p.batchSize)
 	if err != nil {
@@ -89,14 +98,32 @@ func (p *Publisher) publishBatch(ctx context.Context) {
 }
 
 func (p *Publisher) processMessage(ctx context.Context, msg *OutboxMessage) {
-	// Publish using the topic stored in the outbox message.
 	err := p.broker.Publish(ctx, msg.Topic, msg.AggregateID, msg.Payload)
 	if err != nil {
 		p.logger.Error("failed to publish to Kafka",
 			"event_id", msg.EventID,
 			"topic", msg.Topic,
-			"error", err)
-		p.incrementRetryCount(ctx, msg.ID)
+			"error", err,
+			"retry_count", msg.RetryCount,
+		)
+
+		// 1. Increment retry count
+		if incErr := p.repo.IncrementRetryCount(ctx, msg.ID); incErr != nil {
+			p.logger.Error("failed to increment retry count", "error", incErr)
+		}
+
+		// 2. Check if max retries exceeded → send to DLQ
+		if msg.RetryCount+1 >= maxRetries {
+			p.logger.Error("max retries exceeded, moving to DLQ",
+				"event_id", msg.EventID,
+				"topic", msg.Topic,
+			)
+			// Send to DLQ topic
+			dlqErr := p.broker.Publish(ctx, msg.Topic+"-dlq", msg.AggregateID, msg.Payload)
+			if dlqErr != nil {
+				p.logger.Error("failed to send to DLQ", "error", dlqErr)
+			}
+		}
 		return
 	}
 
@@ -121,8 +148,18 @@ func (p *Publisher) processMessage(ctx context.Context, msg *OutboxMessage) {
 }
 
 func (p *Publisher) incrementRetryCount(ctx context.Context, msgID int64) {
-	// Increment retry count and release lock.
-	// You need to implement this in your repository.
-	// For now, we'll just log it.
-	p.logger.Warn("retry count increment not implemented", "msg_id", msgID)
+	if err := p.repo.IncrementRetryCount(ctx, msgID); err != nil {
+		p.logger.Error("failed to increment retry count",
+			"msg_id", msgID,
+			"error", err,
+		)
+	}
+}
+
+func (p *Publisher) cleanup(ctx context.Context) {
+	// Run every 24 hours
+	olderThan := time.Now().UTC().Add(-7 * 24 * time.Hour) // 7 days
+	if err := p.repo.DeletePublished(ctx, olderThan); err != nil {
+		p.logger.Error("cleanup failed", "error", err)
+	}
 }

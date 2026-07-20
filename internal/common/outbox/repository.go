@@ -7,6 +7,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+//go:generate go run go.uber.org/mock/mockgen@latest -destination=../mocks/mock_repository.go -package=mocks . Repository
+
 // Repository defines the persistence operations for outbox messages.
 type Repository interface {
 	// Save stores an outbox message within an existing transaction.
@@ -31,4 +33,6 @@ type Repository interface {
 	// UnlockStaleMessages releases locks that have been held for too long.
 	// This prevents starvation when a worker dies.
 	UnlockStaleMessages(ctx context.Context, olderThan time.Time) error
+
+	IncrementRetryCount(ctx context.Context, msgID int64) error
 }

@@ -36,7 +36,7 @@ func NewUpdatePlanHandler(
 }
 
 // Handle executes the update plan use case.
-func (h *UpdatePlanHandler) Handle(ctx context.Context, cmd UpdatePlanCommand) (*domain.Plan, error) {
+func (h *UpdatePlanHandler) Handle(ctx context.Context, cmd UpdatePlanCommand) (*PlanResponse, error) {
 	// Get enriched logger from context, fallback to base logger
 	log := logger.FromContext(ctx, h.logger) // ensure FromContext accepts fallback
 	log = logger.WithComponent(log, "application")
@@ -130,5 +130,8 @@ func (h *UpdatePlanHandler) Handle(ctx context.Context, cmd UpdatePlanCommand) (
 	}
 
 	log.Info("plan updated successfully", slog.Int64("plan_id", updated.ID))
-	return updated, nil
+
+	resp := ToPlanResponse(updated)
+
+	return resp, nil
 }

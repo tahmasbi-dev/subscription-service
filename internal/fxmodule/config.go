@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"go.uber.org/fx"
@@ -11,6 +12,9 @@ import (
 
 // Config holds all application configuration.
 type Config struct {
+	Environment struct {
+		Development bool
+	}
 	Server struct {
 		Port         string
 		ReadTimeout  time.Duration
@@ -45,6 +49,8 @@ type Config struct {
 func LoadConfig() (*Config, error) {
 	cfg := &Config{}
 
+	// Environment
+	cfg.Environment.Development = getEnvBool("ENVIRONMENT_DEVELOPMENT", false)
 	// Server
 	cfg.Server.Port = getEnv("SERVER_PORT", "8080")
 	cfg.Server.ReadTimeout = getEnvDuration("SERVER_READ_TIMEOUT", 5*time.Second)
@@ -108,6 +114,16 @@ func parseInt(s string) (int, error) {
 	var i int
 	_, err := fmt.Sscan(s, &i)
 	return i, err
+}
+
+// getEnvBool parses boolean environment variables.
+func getEnvBool(key string, fallback bool) bool {
+	if val := os.Getenv(key); val != "" {
+		if b, err := strconv.ParseBool(val); err == nil {
+			return b
+		}
+	}
+	return fallback
 }
 
 // ConfigModule provides the configuration to Fx.

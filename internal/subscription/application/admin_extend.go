@@ -32,7 +32,7 @@ func NewAdminExtendSubscriptionHandler(
 	}
 }
 
-func (h *AdminExtendSubscriptionHandler) Handle(ctx context.Context, cmd AdminExtendSubscriptionCommand) (*domain.Subscription, error) {
+func (h *AdminExtendSubscriptionHandler) Handle(ctx context.Context, cmd AdminExtendSubscriptionCommand) (*AdminSubscriptionResponse, error) {
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
 	log = logger.WithHandler(log, "AdminExtendSubscription")
@@ -104,5 +104,8 @@ func (h *AdminExtendSubscriptionHandler) Handle(ctx context.Context, cmd AdminEx
 	}
 
 	log.Info("subscription extended successfully", slog.String("sub_id", saved.ID), slog.Time("new_end_date", saved.EndDate))
-	return saved, nil
+
+	resp := ToAdminSubscriptionResponse(saved)
+
+	return resp, nil
 }

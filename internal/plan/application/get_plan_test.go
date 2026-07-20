@@ -23,24 +23,53 @@ func TestGetPlanHandler_Handle(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Sample domain plan for assertions.
-	expectedPlan := &domain.Plan{
-		ID:    42,
-		Title: "Test Plan",
+	// Helper: create a domain plan with realistic data.
+	createDomainPlan := func(title string) *domain.Plan {
+		money, _ := domain.NewMoney(15000, "IRR")
+		discount, _ := domain.NewDiscountPercent(15)
+		plan, _ := domain.NewPlan(
+			title,
+			domain.PlanTypeYearly,
+			money,
+			[]string{"customer", "seller_real"},
+			discount,
+			true,
+			"Premium access",
+			"admin-123",
+		)
+		plan.SetID(42)
+		// Plan.CreatedAt and UpdatedAt are set by the domain constructor.
+		return plan
 	}
 
 	t.Run("successfully returns plan when found", func(t *testing.T) {
 		mockRepo := mocks.NewMockRepository(ctrl)
 		handler := NewGetPlanHandler(mockRepo, testLogger)
 
-		cmd := GetPlanCommand{ID: 42}
+		plan := createDomainPlan("Test Plan")
+		cmd := GetPlanCommand{ID: plan.ID}
+
 		mockRepo.EXPECT().
 			GetByID(ctx, cmd.ID).
-			Return(expectedPlan, nil)
+			Return(plan, nil)
 
 		result, err := handler.Handle(ctx, cmd)
 		require.NoError(t, err)
-		assert.Equal(t, expectedPlan, result)
+		assert.NotNil(t, result)
+
+		// Assert that the response matches the domain plan.
+		assert.Equal(t, plan.ID, result.ID)
+		assert.Equal(t, plan.Title, result.Title)
+		assert.Equal(t, plan.Type.String(), result.Type)
+		assert.Equal(t, plan.Price.Amount(), result.PriceAmount)
+		assert.Equal(t, plan.Price.Currency(), result.Currency)
+		assert.Equal(t, plan.AllowedRoles, result.AllowedRoles)
+		assert.Equal(t, plan.RenewalDiscount.Int(), result.RenewalDiscount)
+		assert.Equal(t, plan.AutoRenewDefault, result.AutoRenewDefault)
+		assert.Equal(t, plan.Description, result.Description)
+		assert.Equal(t, plan.IsActive, result.IsActive)
+		assert.Equal(t, plan.CreatedAt.Format("2006-01-02T15:04:05Z07:00"), result.CreatedAt)
+		assert.Equal(t, plan.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"), result.UpdatedAt)
 	})
 
 	t.Run("returns ErrPlanNotFound when plan does not exist", func(t *testing.T) {
@@ -53,9 +82,8 @@ func TestGetPlanHandler_Handle(t *testing.T) {
 			Return(nil, domain.ErrPlanNotFound)
 
 		result, err := handler.Handle(ctx, cmd)
-		require.Error(t, err)
+		require.ErrorIs(t, err, domain.ErrPlanNotFound)
 		assert.Nil(t, result)
-		assert.ErrorIs(t, err, domain.ErrPlanNotFound)
 	})
 
 	t.Run("returns repository error", func(t *testing.T) {

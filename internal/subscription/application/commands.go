@@ -67,3 +67,21 @@ type AdminExtendSubscriptionCommand struct {
 	SubscriptionID string
 	Days           int
 }
+
+type ConfirmPaymentCommand struct {
+	SubscriptionID string
+	TransactionID  string
+	Amount         int64
+}
+
+type GetUserSubscriptionStatusCommand struct {
+	UserID string
+}
+
+type CancelAutoRenewCommand struct {
+	UserID string
+}
+
+type EnableAutoRenewCommand struct {
+	UserID string
+}

@@ -17,14 +17,14 @@ ORDER BY created_at ASC
 
 -- name: LockOutboxMessages :many
 UPDATE outbox
-SET locked_at = $1, locked_by = $2
+SET locked_at = sqlc.arg('locked_at'), locked_by = sqlc.arg('locked_by')
 WHERE id IN (
     SELECT o.id
     FROM outbox o
     WHERE o.published_at IS NULL
-      AND (o.locked_at IS NULL OR o.locked_at < $3)
+      AND (o.locked_at IS NULL OR o.locked_at < sqlc.arg('stale_cutoff'))
     ORDER BY o.created_at ASC
-    LIMIT $4
+    LIMIT sqlc.arg('limit')
     FOR UPDATE SKIP LOCKED
             )
             RETURNING id, event_id, aggregate_id, event_type, topic, payload,

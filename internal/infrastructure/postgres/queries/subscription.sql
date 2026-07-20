@@ -2,13 +2,13 @@
 INSERT INTO subscription (
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id , discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 ) VALUES (
              COALESCE($1, uuid_generate_v4()),  -- if ID is NULL/invalid, generate new UUID
              $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-             $13, $14, $15, $16, $17, $18
+             $13, $14, $15, $16, $17, $18,$19
          ) ON CONFLICT (id) DO UPDATE SET
     user_id = EXCLUDED.user_id,
     plan_id = EXCLUDED.plan_id,
@@ -19,6 +19,7 @@ INSERT INTO subscription (
     renewal_count = EXCLUDED.renewal_count,
     last_renewal_date = EXCLUDED.last_renewal_date,
     payment_amount = EXCLUDED.payment_amount,
+    payment_transaction_id  = EXCLUDED.payment_transaction_id,
     discount_applied = EXCLUDED.discount_applied,
     cancelled_at = EXCLUDED.cancelled_at,
     updated_at = NOW(),
@@ -31,7 +32,7 @@ INSERT INTO subscription (
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -42,7 +43,7 @@ WHERE id = $1
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -56,7 +57,7 @@ ORDER BY id DESC
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -69,7 +70,7 @@ ORDER BY created_at DESC, id DESC
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -82,7 +83,7 @@ ORDER BY id ASC;
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -95,7 +96,7 @@ ORDER BY end_date ASC;
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -117,7 +118,7 @@ WHERE deleted_at IS NULL
 SELECT
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount, discount_applied, cancelled_at,
+    payment_amount,payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 FROM subscription
@@ -127,3 +128,16 @@ WHERE deleted_at IS NULL
   AND (CASE WHEN $3::bigint = 0 THEN true ELSE plan_id = $3 END)
 ORDER BY created_at DESC
     LIMIT $4 OFFSET $5;
+
+-- name: ListPendingOlderThan :many
+SELECT
+    id, user_id, plan_id, status, start_date, end_date,
+    auto_renew_enabled, renewal_count, last_renewal_date,
+    payment_amount, payment_transaction_id, discount_applied, cancelled_at,
+    created_at, created_by, updated_at, updated_by,
+    deleted_at, deleted_by
+FROM subscription
+WHERE status = 'pending'
+  AND deleted_at IS NULL
+  AND created_at < $1
+ORDER BY created_at ASC;

@@ -108,11 +108,11 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, newPlanID)
 
 		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
-		updatedSub, plan, err := handler.Handle(ctx, cmd)
+		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
 		assert.Equal(t, newPlanID, updatedSub.PlanID)
-		assert.Equal(t, validPlanView, plan)
+		assert.Equal(t, validPlanView.Title, updatedSub.PlanTitle)
 	})
 
 	t.Run("success – update dates only", func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, sub.PlanID)
 
 		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
-		updatedSub, _, err := handler.Handle(ctx, cmd)
+		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
 		assert.Equal(t, newStart, updatedSub.StartDate)
@@ -156,7 +156,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, sub.PlanID)
 
 		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
-		updatedSub, _, err := handler.Handle(ctx, cmd)
+		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
 		assert.Equal(t, newAmount, updatedSub.PaymentAmount)
@@ -178,7 +178,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, sub.PlanID)
 
 		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
-		updatedSub, _, err := handler.Handle(ctx, cmd)
+		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
 		assert.Equal(t, newAutoRenew, updatedSub.AutoRenewEnabled)
@@ -209,7 +209,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, newPlanID)
 
 		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
-		updatedSub, _, err := handler.Handle(ctx, cmd)
+		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
 		assert.Equal(t, newPlanID, updatedSub.PlanID)
@@ -261,11 +261,10 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
 		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
-		updatedSub, plan, err := handler.Handle(ctx, cmd)
+		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "plan not found")
 		assert.Nil(t, updatedSub)
-		assert.Nil(t, plan)
 	})
 }

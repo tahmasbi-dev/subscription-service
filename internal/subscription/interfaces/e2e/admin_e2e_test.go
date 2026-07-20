@@ -98,6 +98,10 @@ func newTestAppAdmin(t *testing.T) *testAppAdmin {
 	// Subscription HTTP handler with all admin handlers
 	subHTTP := subInterfaces.NewHTTPHandler(
 		nil, // listPlansHandler (not needed for admin tests)
+		nil,
+		nil, nil,
+		nil,
+		nil,
 		adminCreateHandler,
 		adminGetHandler,
 		adminListHandler,

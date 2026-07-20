@@ -79,7 +79,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 		result, err := handler.Handle(ctx, validCmd)
 
 		require.NoError(t, err)
-		assert.Equal(t, domain.StatusCancelled, result.Status)
+		assert.Equal(t, string(domain.StatusCancelled), result.Status)
 		assert.NotNil(t, result.CancelledAt)
 	})
 

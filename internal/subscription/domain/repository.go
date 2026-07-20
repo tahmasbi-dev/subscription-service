@@ -40,4 +40,6 @@ type Repository interface {
 	ListAutoRenewDue(ctx context.Context) ([]*Subscription, error)
 
 	ListSubscriptions(ctx context.Context, filters ListFilters) ([]*Subscription, int64, error)
+
+	ListPendingOlderThan(ctx context.Context, cutoff time.Time) ([]*Subscription, error)
 }

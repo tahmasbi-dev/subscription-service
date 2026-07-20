@@ -47,10 +47,10 @@ func Setup(
 
 	{
 		user.Get("/plans", subHTTP.ListPlans)
-		//user.Get("/status", subHTTP.GetStatus)
-		//user.Post("/purchase", subHTTP.Purchase)
-		//user.Post("/renew", subHTTP.Renew)
-		//user.Post("/auto-renew/cancel", subHTTP.CancelAutoRenew)
-		//user.Post("/auto-renew/enable", subHTTP.EnableAutoRenew)
+		user.Post("/purchase", subHTTP.Purchase)
+		user.Get("/status", subHTTP.GetStatus)
+		user.Post("/auto-renew/cancel", subHTTP.CancelAutoRenew)
+		user.Post("/auto-renew/enable", subHTTP.EnableAutoRenew)
+		user.Post("/renew", subHTTP.Renew)
 	}
 }

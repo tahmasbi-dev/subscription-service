@@ -16,7 +16,7 @@ func NewAdminListSubscriptionsHandler(repo domain.Repository, logger *slog.Logge
 	return &AdminListSubscriptionsHandler{repo: repo, logger: logger}
 }
 
-func (h *AdminListSubscriptionsHandler) Handle(ctx context.Context, cmd AdminListSubscriptionsCommand) ([]*domain.Subscription, int64, error) {
+func (h *AdminListSubscriptionsHandler) Handle(ctx context.Context, cmd AdminListSubscriptionsCommand) (*AdminListSubscriptionsResponse, error) {
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
 	log = logger.WithHandler(log, "AdminListSubscriptions")
@@ -38,7 +38,7 @@ func (h *AdminListSubscriptionsHandler) Handle(ctx context.Context, cmd AdminLis
 		status, err := domain.ParseSubscriptionStatus(cmd.Status)
 		if err != nil {
 			log.Warn("invalid status filter", slog.String("status", cmd.Status))
-			return nil, 0, err
+			return nil, err
 		}
 		filters.Status = status
 	}
@@ -47,8 +47,21 @@ func (h *AdminListSubscriptionsHandler) Handle(ctx context.Context, cmd AdminLis
 	subs, total, err := h.repo.ListSubscriptions(ctx, filters)
 	if err != nil {
 		log.Error("failed to list subscriptions", slog.String("error", err.Error()))
-		return nil, 0, err
+		return nil, err
 	}
 	log.Info("subscriptions listed", slog.Int("count", len(subs)), slog.Int64("total", total))
-	return subs, total, nil
+
+	items := make([]*AdminSubscriptionResponse, len(subs))
+	for i, sub := range subs {
+		items[i] = ToAdminSubscriptionResponse(sub)
+	}
+
+	resp := &AdminListSubscriptionsResponse{
+		Items:      items,
+		TotalCount: int(total),
+		Page:       cmd.Page,
+		PageSize:   cmd.Limit,
+	}
+
+	return resp, nil
 }

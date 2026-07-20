@@ -58,6 +58,10 @@ func (h *HTTPHandler) handleError(c fiber.Ctx, err error) error {
 		status = fiber.StatusNotFound
 		code = appError.ErrSubscriptionsNotFound
 		message = "اشتراک یافت نشد"
+	case errors.Is(err, domain.ErrNoActiveSubscription):
+		status = fiber.StatusOK
+		code = appError.ErrNoActiveSubscription
+		message = "شما هیچ اشتراک فعالی ندارید."
 	case errors.Is(err, domain.ErrSubscriptionAlreadyActive):
 		status = fiber.StatusConflict
 		code = appError.ErrActiveSubscriptionExists

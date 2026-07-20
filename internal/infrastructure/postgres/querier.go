@@ -26,6 +26,7 @@ type Querier interface {
 	ListAllPlansIncludingDeleted(ctx context.Context) ([]Plan, error)
 	ListAutoRenewDue(ctx context.Context) ([]Subscription, error)
 	ListExpiringInDays(ctx context.Context, dollar_1 int32) ([]Subscription, error)
+	ListPendingOlderThan(ctx context.Context, createdAt pgtype.Timestamptz) ([]Subscription, error)
 	ListPendingOutboxMessages(ctx context.Context, limit int32) ([]ListPendingOutboxMessagesRow, error)
 	ListPlansByRoles(ctx context.Context, dollar_1 []string) ([]Plan, error)
 	ListSubscriptionsByStatusAndEndDate(ctx context.Context, arg ListSubscriptionsByStatusAndEndDateParams) ([]Subscription, error)

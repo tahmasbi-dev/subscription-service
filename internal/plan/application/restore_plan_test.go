@@ -1,4 +1,3 @@
-// internal/plan/application/restore_plan_test.go
 package application
 
 import (
@@ -36,8 +35,21 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 	createValidPlan := func(id int64, title string) *domain.Plan {
 		money, _ := domain.NewMoney(1000, "IRR")
 		discount, _ := domain.NewDiscountPercent(5)
-		plan, _ := domain.NewPlan(title, domain.PlanTypeMonthly, money, []string{"customer"}, discount, true, "", "admin-123")
+		plan, _ := domain.NewPlan(
+			title,
+			domain.PlanTypeMonthly,
+			money,
+			[]string{"customer"},
+			discount,
+			true,
+			"",
+			"admin-123",
+		)
 		plan.SetID(id)
+		// Ensure timestamps are set.
+		now := time.Now()
+		plan.CreatedAt = now
+		plan.UpdatedAt = now
 		return plan
 	}
 
@@ -47,27 +59,24 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
 		mockTx := mocks.NewMockTx(ctrl)
 
-		// 1. BeginTx
 		mockTxStarter.EXPECT().
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(mockTx, nil)
 
-		// 2. repo.Restore
 		mockRepo.EXPECT().
 			Restore(ctx, cmd.ID).
 			Return(nil)
 
-		// 3. repo.GetByID – return an inactive plan (simulating it was restored in DB but domain object is stale)
 		plan := createValidPlan(cmd.ID, "Restored Plan")
 		plan.IsActive = false
 		now := time.Now()
 		plan.DeletedAt = &now
 		plan.DeletedBy = "deleter"
+
 		mockRepo.EXPECT().
 			GetByID(ctx, cmd.ID).
 			Return(plan, nil)
 
-		// 4. repo.Save – verify that domain.Restore was called (plan becomes active, deleted_at nil)
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, p *domain.Plan) (*domain.Plan, error) {
@@ -78,7 +87,6 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 				return p, nil
 			})
 
-		// 5. Publish – expect a plan.restored event
 		mockEventPub.EXPECT().
 			PublishPlanEvents(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, events ...domain.DomainEvent) error {
@@ -87,7 +95,6 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 				return nil
 			})
 
-		// 6. Commit
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
@@ -96,7 +103,7 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, plan.ID, result.ID)
 		assert.True(t, result.IsActive)
-		assert.Nil(t, result.DeletedAt)
+		// DeletedAt is not in PlanResponse, so we don't check it.
 	})
 
 	t.Run("BeginTx error", func(t *testing.T) {
@@ -175,7 +182,6 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 			Restore(ctx, cmd.ID).
 			Return(nil)
 
-		// Return a plan that is already active – domain.Restore should fail
 		plan := createValidPlan(cmd.ID, "Active Plan")
 		plan.IsActive = true
 		plan.DeletedAt = nil

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS subscription (
     renewal_count      INT          NOT NULL DEFAULT 0,
     last_renewal_date  TIMESTAMPTZ,
     payment_amount     BIGINT,
+    payment_transaction_id VARCHAR(100),
     discount_applied   INT          NOT NULL DEFAULT 0,
     cancelled_at       TIMESTAMPTZ,
 

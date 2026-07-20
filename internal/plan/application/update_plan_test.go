@@ -109,7 +109,7 @@ func TestUpdatePlanHandler_Handle(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, baseCmd.Title, result.Title)
-		assert.Equal(t, baseCmd.PriceAmount, result.Price.Amount())
+		assert.Equal(t, baseCmd.PriceAmount, result.PriceAmount)
 	})
 
 	t.Run("validation error: empty title", func(t *testing.T) {

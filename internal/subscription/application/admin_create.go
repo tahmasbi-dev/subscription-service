@@ -37,7 +37,7 @@ func NewAdminCreateSubscriptionHandler(
 	}
 }
 
-func (h *AdminCreateSubscriptionHandler) Handle(ctx context.Context, cmd AdminCreateSubscriptionCommand) (*subDomain.Subscription, error) {
+func (h *AdminCreateSubscriptionHandler) Handle(ctx context.Context, cmd AdminCreateSubscriptionCommand) (*AdminCreateSubscriptionResponse, error) {
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
 	log = logger.WithHandler(log, "AdminCreateSubscription")
@@ -128,5 +128,18 @@ func (h *AdminCreateSubscriptionHandler) Handle(ctx context.Context, cmd AdminCr
 	}
 
 	log.Info("subscription created successfully", slog.String("subscription_id", saved.ID))
-	return saved, nil
+	resp := AdminCreateSubscriptionResponse{
+		ID:               saved.ID,
+		UserID:           saved.UserID,
+		PlanID:           saved.PlanID,
+		Status:           saved.Status.String(),
+		StartDate:        saved.StartDate,
+		EndDate:          saved.EndDate,
+		AutoRenewEnabled: saved.AutoRenewEnabled,
+		PaymentAmount:    saved.PaymentAmount,
+		DiscountApplied:  saved.DiscountApplied,
+		CreatedAt:        saved.CreatedAt,
+		UpdatedAt:        saved.UpdatedAt,
+	}
+	return &resp, nil
 }

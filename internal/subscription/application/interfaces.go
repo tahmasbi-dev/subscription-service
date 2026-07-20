@@ -16,7 +16,7 @@ type TransactionStarter interface {
 
 type PaymentGateway interface {
 	// CreatePayment returns (transactionID, redirectURL, error).
-	CreatePayment(ctx context.Context, userID string, amount int64, description string, metadata map[string]string) (string, string, error)
+	CreatePayment(ctx context.Context, userID string, amount int64, description string, metadata map[string]string) (transactionID string, redirectURL string, err error)
 	// ConfirmPayment is called when the webhook arrives; returns (success, transactionID, error).
 	ConfirmPayment(payload []byte, signature string) error
 }

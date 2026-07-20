@@ -6,6 +6,8 @@ import (
 	"github.com/segmentio/kafka-go"
 )
 
+//go:generate go run go.uber.org/mock/mockgen@latest -destination=../mocks/mock_message_broker.go -package=mocks . MessageBroker
+
 // MessageBroker defines the transport interface.
 type MessageBroker interface {
 	Publish(ctx context.Context, topic string, key string, value []byte) error

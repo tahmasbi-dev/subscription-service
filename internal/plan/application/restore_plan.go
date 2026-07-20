@@ -36,7 +36,7 @@ func NewRestorePlanHandler(
 }
 
 // Handle executes the restore plan use case.
-func (h *RestorePlanHandler) Handle(ctx context.Context, cmd RestorePlanCommand) (*domain.Plan, error) {
+func (h *RestorePlanHandler) Handle(ctx context.Context, cmd RestorePlanCommand) (*PlanResponse, error) {
 	// Get enriched logger from context, fallback to base logger
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
@@ -110,5 +110,8 @@ func (h *RestorePlanHandler) Handle(ctx context.Context, cmd RestorePlanCommand)
 	}
 
 	log.Info("plan restored successfully", slog.Int64("plan_id", updated.ID))
-	return updated, nil
+
+	resp := ToPlanResponse(plan)
+
+	return resp, nil
 }

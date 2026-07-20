@@ -17,13 +17,12 @@ import (
 type HandlersParams struct {
 	fx.In
 
-	Log        *slog.Logger
-	PlanRepo   *planInfra.PlanRepository
-	PlanOutbox *planInfra.OutboxAdapter
-	SubRepo    *subInfra.SubscriptionRepo
-	SubOutbox  *subInfra.OutboxAdapter
-	// paymentClient *subInfra.PaymentHTTPClient
-	// notifClient *subInfra.NotificationHTTPClient
+	Log           *slog.Logger
+	PlanRepo      *planInfra.PlanRepository
+	PlanOutbox    *planInfra.OutboxAdapter
+	SubRepo       *subInfra.SubscriptionRepo
+	SubOutbox     *subInfra.OutboxAdapter
+	PaymentClient subApplication.PaymentGateway
 	PoolTxStarter *database.PoolTxStarter
 }
 
@@ -31,8 +30,12 @@ type HandlersParams struct {
 type HandlersResult struct {
 	fx.Out
 
-	PlanHTTP         *planInterfaces.HTTPHandler
-	SubscriptionHTTP *subInterfaces.HTTPHandler
+	PlanHTTP                          *planInterfaces.HTTPHandler
+	SubscriptionHTTP                  *subInterfaces.HTTPHandler
+	ConfirmHandler                    *subApplication.ConfirmPaymentHandler
+	AutoRenewHandler                  *subApplication.AutoRenewHandler
+	ExpirationNotificationHandler     *subApplication.ExpirationNotificationHandler
+	CancelPendingSubscriptionsHandler *subApplication.CancelPendingSubscriptionsHandler
 }
 
 // ProvideHandlers creates all HTTP handlers.
@@ -58,13 +61,60 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 	)
 
 	planReaderAdapter := subInfra.NewPlanReaderAdapter(params.PlanRepo)
+
+	confirmHandler := subApplication.NewConfirmPaymentHandler(
+		params.SubRepo,
+		planReaderAdapter,
+		params.PoolTxStarter,
+		params.SubOutbox,
+		params.Log,
+	)
+
+	cancelPendingHandler := subApplication.NewCancelPendingSubscriptionsHandler(
+		params.SubRepo,
+		params.SubOutbox,
+		params.PoolTxStarter,
+		params.Log,
+	)
+
+	// In ProvideHandlers or a separate provider function
+	autoRenewalProvider := subApplication.NewAutoRenewHandler(params.SubRepo, planReaderAdapter, params.PaymentClient, params.SubOutbox, params.PoolTxStarter, params.Log)
+	expirationHandler := subApplication.NewExpirationNotificationHandler(
+		params.SubRepo,
+		planReaderAdapter,
+		params.SubOutbox,
+		params.PoolTxStarter,
+		params.Log,
+	)
+
 	// subscription handlers
 	listPlansHandler := subApplication.NewListPlansHandler(planReaderAdapter, params.Log)
-	// getStatusHandler := subApp.NewGetSubscriptionStatusHandler(subRepo)
-	// purchaseHandler := subApp.NewPurchaseSubscriptionHandler(subRepo, planRepo, subOutbox, paymentClient)
-	// renewHandler := subApp.NewRenewSubscriptionHandler(subRepo, planRepo, subOutbox, paymentClient)
-	// cancelAutoRenewHandler := subApp.NewCancelAutoRenewHandler(subRepo, subOutbox, notifClient)
-	// enableAutoRenewHandler := subApp.NewEnableAutoRenewHandler(subRepo)
+	getStatusHandler := subApplication.NewGetSubscriptionStatusHandler(
+		params.SubRepo,
+		planReaderAdapter,
+		params.Log,
+	)
+	purchaseHandler := subApplication.NewPurchaseSubscriptionHandler(planReaderAdapter, params.SubRepo, params.PoolTxStarter, params.PaymentClient, params.SubOutbox, params.Log)
+	renewHandler := subApplication.NewRenewSubscriptionHandler(
+		planReaderAdapter,
+		params.SubRepo,
+		params.PoolTxStarter,
+		params.PaymentClient,
+		params.SubOutbox,
+		params.Log,
+	)
+	cancelAutoRenewHandler := subApplication.NewCancelAutoRenewHandler(
+		params.SubRepo,
+		params.SubOutbox,
+		params.PoolTxStarter,
+		params.Log,
+	)
+	enableAutoRenewHandler := subApplication.NewEnableAutoRenewHandler(
+		params.SubRepo,
+		params.SubOutbox,
+		params.PoolTxStarter,
+		params.Log,
+	)
 
 	// admin handlers
 	adminCreateHandler := subApplication.NewAdminCreateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
@@ -76,6 +126,11 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 
 	subHTTP := subInterfaces.NewHTTPHandler(
 		listPlansHandler,
+		purchaseHandler,
+		getStatusHandler,
+		cancelAutoRenewHandler,
+		enableAutoRenewHandler,
+		renewHandler,
 		adminCreateHandler,
 		adminGetHandler,
 		adminListHandler,
@@ -85,8 +140,12 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 	)
 
 	return HandlersResult{
-		PlanHTTP:         planHTTP,
-		SubscriptionHTTP: subHTTP,
+		PlanHTTP:                          planHTTP,
+		SubscriptionHTTP:                  subHTTP,
+		ConfirmHandler:                    confirmHandler,
+		AutoRenewHandler:                  autoRenewalProvider,
+		ExpirationNotificationHandler:     expirationHandler,
+		CancelPendingSubscriptionsHandler: cancelPendingHandler,
 	}
 }
 

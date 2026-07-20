@@ -19,7 +19,7 @@ func NewListPlansHandler(repo domain.Repository, logger *slog.Logger) *ListPlans
 }
 
 // Handle executes the list plans use case.
-func (h *ListPlansHandler) Handle(ctx context.Context, cmd ListPlansCommand) ([]*domain.Plan, error) {
+func (h *ListPlansHandler) Handle(ctx context.Context, cmd ListPlansCommand) ([]*PlanResponse, error) {
 	// Get enriched logger from context, fallback to base logger
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
@@ -52,5 +52,10 @@ func (h *ListPlansHandler) Handle(ctx context.Context, cmd ListPlansCommand) ([]
 		slog.Any("roles", cmd.Role),
 	)
 
-	return plans, nil
+	resp := make([]*PlanResponse, len(plans))
+	for i, p := range plans {
+		resp[i] = ToPlanResponse(p)
+	}
+
+	return resp, nil
 }

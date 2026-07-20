@@ -245,3 +245,49 @@ func (e *SubscriptionAdminUpdated) SubscriptionID() string {
 func (e *SubscriptionAdminUpdated) UpdatedBy() string {
 	return e.updatedBy
 }
+
+type SubscriptionFailed struct {
+	BaseEvent
+	subscriptionID string
+	reason         string
+}
+
+func NewSubscriptionFailedEvent(subscriptionID, reason string) *SubscriptionFailed {
+	return &SubscriptionFailed{
+		BaseEvent:      BaseEvent{occurredAt: time.Now()},
+		subscriptionID: subscriptionID,
+		reason:         reason,
+	}
+}
+
+func (e *SubscriptionFailed) EventType() string   { return "subscription.failed" }
+func (e *SubscriptionFailed) AggregateID() string { return e.subscriptionID }
+
+// SubscriptionExpiringReminder is emitted when a subscription is about to expire.
+type SubscriptionExpiringReminder struct {
+	BaseEvent
+	subscriptionID string
+	userID         string
+	daysRemaining  int
+	planTitle      string
+	discount       int
+}
+
+func NewSubscriptionExpiringReminderEvent(subscriptionID, userID string, daysRemaining int, planTitle string, discount int) *SubscriptionExpiringReminder {
+	return &SubscriptionExpiringReminder{
+		BaseEvent:      BaseEvent{occurredAt: time.Now()},
+		subscriptionID: subscriptionID,
+		userID:         userID,
+		daysRemaining:  daysRemaining,
+		planTitle:      planTitle,
+		discount:       discount,
+	}
+}
+
+func (e *SubscriptionExpiringReminder) EventType() string      { return "subscription.expiring_reminder" }
+func (e *SubscriptionExpiringReminder) AggregateID() string    { return e.subscriptionID }
+func (e *SubscriptionExpiringReminder) SubscriptionID() string { return e.subscriptionID }
+func (e *SubscriptionExpiringReminder) UserID() string         { return e.userID }
+func (e *SubscriptionExpiringReminder) DaysRemaining() int     { return e.daysRemaining }
+func (e *SubscriptionExpiringReminder) PlanTitle() string      { return e.planTitle }
+func (e *SubscriptionExpiringReminder) Discount() int          { return e.discount }

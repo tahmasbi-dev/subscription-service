@@ -61,11 +61,14 @@ func TestAdminListSubscriptionsHandler_Handle(t *testing.T) {
 			ListSubscriptions(ctx, filters).
 			Return(expectedSubs, expectedTotal, nil)
 
-		subs, total, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
-		assert.Equal(t, expectedSubs, subs)
-		assert.Equal(t, expectedTotal, total)
+		assert.NotNil(t, resp)
+		assert.Len(t, resp.Items, 3)
+		assert.Equal(t, int(expectedTotal), resp.TotalCount)
+		assert.Equal(t, 1, resp.Page)
+		assert.Equal(t, 20, resp.PageSize)
 	})
 
 	t.Run("success – with status filter", func(t *testing.T) {
@@ -94,11 +97,12 @@ func TestAdminListSubscriptionsHandler_Handle(t *testing.T) {
 			ListSubscriptions(ctx, filters).
 			Return(expectedSubs, expectedTotal, nil)
 
-		subs, total, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
-		assert.Equal(t, expectedSubs, subs)
-		assert.Equal(t, expectedTotal, total)
+		assert.NotNil(t, resp)
+		assert.Len(t, resp.Items, 2)
+		assert.Equal(t, int(expectedTotal), resp.TotalCount)
 	})
 
 	t.Run("success – with user_id filter", func(t *testing.T) {
@@ -127,11 +131,12 @@ func TestAdminListSubscriptionsHandler_Handle(t *testing.T) {
 			ListSubscriptions(ctx, filters).
 			Return(expectedSubs, expectedTotal, nil)
 
-		subs, total, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
-		assert.Equal(t, expectedSubs, subs)
-		assert.Equal(t, expectedTotal, total)
+		assert.NotNil(t, resp)
+		assert.Len(t, resp.Items, 1)
+		assert.Equal(t, int(expectedTotal), resp.TotalCount)
 	})
 
 	t.Run("success – with plan_id filter", func(t *testing.T) {
@@ -160,11 +165,12 @@ func TestAdminListSubscriptionsHandler_Handle(t *testing.T) {
 			ListSubscriptions(ctx, filters).
 			Return(expectedSubs, expectedTotal, nil)
 
-		subs, total, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
-		assert.Equal(t, expectedSubs, subs)
-		assert.Equal(t, expectedTotal, total)
+		assert.NotNil(t, resp)
+		assert.Len(t, resp.Items, 2)
+		assert.Equal(t, int(expectedTotal), resp.TotalCount)
 	})
 
 	t.Run("success – pagination offset calculated correctly", func(t *testing.T) {
@@ -190,11 +196,14 @@ func TestAdminListSubscriptionsHandler_Handle(t *testing.T) {
 			ListSubscriptions(ctx, filters).
 			Return(expectedSubs, expectedTotal, nil)
 
-		subs, total, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
-		assert.Equal(t, expectedSubs, subs)
-		assert.Equal(t, expectedTotal, total)
+		assert.NotNil(t, resp)
+		assert.Len(t, resp.Items, 2)
+		assert.Equal(t, int(expectedTotal), resp.TotalCount)
+		assert.Equal(t, 3, resp.Page)
+		assert.Equal(t, 5, resp.PageSize)
 	})
 
 	t.Run("error – invalid status filter", func(t *testing.T) {
@@ -207,12 +216,11 @@ func TestAdminListSubscriptionsHandler_Handle(t *testing.T) {
 			Limit:  20,
 		}
 
-		subs, total, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, domain.ErrInvalidSubscriptionStatus)
-		assert.Nil(t, subs)
-		assert.Equal(t, int64(0), total)
+		assert.Nil(t, resp)
 	})
 
 	t.Run("error – repository ListSubscriptions fails", func(t *testing.T) {
@@ -236,10 +244,9 @@ func TestAdminListSubscriptionsHandler_Handle(t *testing.T) {
 			ListSubscriptions(ctx, filters).
 			Return(nil, int64(0), repoErr)
 
-		subs, total, err := handler.Handle(ctx, cmd)
+		resp, err := handler.Handle(ctx, cmd)
 
 		require.ErrorIs(t, err, repoErr)
-		assert.Nil(t, subs)
-		assert.Equal(t, int64(0), total)
+		assert.Nil(t, resp)
 	})
 }

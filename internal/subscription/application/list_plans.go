@@ -3,7 +3,6 @@ package application
 import (
 	"context"
 	"log/slog"
-	"subscription-service/internal/subscription/infrastructure"
 	"subscription-service/pkg/logger"
 )
 
@@ -16,7 +15,7 @@ func NewListPlansHandler(planReader PlanReader, logger *slog.Logger) *ListPlansH
 	return &ListPlansHandler{planReader: planReader, logger: logger}
 }
 
-func (h *ListPlansHandler) Handle(ctx context.Context, cmd ListPlansCommand) ([]*infrastructure.PlanView, error) {
+func (h *ListPlansHandler) Handle(ctx context.Context, cmd ListPlansCommand) ([]*PlanListItemResponse, error) {
 	// Get enriched logger from context, fallback to base logger
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
@@ -50,5 +49,10 @@ func (h *ListPlansHandler) Handle(ctx context.Context, cmd ListPlansCommand) ([]
 		slog.Any("roles", cmd.Role),
 	)
 
-	return plans, nil
+	resp := make([]*PlanListItemResponse, len(plans))
+	for i, p := range plans {
+		resp[i] = ToPlanResponse(p)
+	}
+
+	return resp, nil
 }

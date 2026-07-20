@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"subscription-service/internal/subscription/domain"
-	"subscription-service/internal/subscription/infrastructure"
 	"subscription-service/pkg/logger"
 
 	"github.com/jackc/pgx/v5"
@@ -22,7 +21,7 @@ func NewAdminUpdateSubscriptionHandler(planReader PlanReader, repo domain.Reposi
 	return &AdminUpdateSubscriptionHandler{planReader: planReader, repo: repo, logger: logger, eventPub: eventPub, txStarter: txStarter}
 }
 
-func (h *AdminUpdateSubscriptionHandler) Handle(ctx context.Context, cmd AdminUpdateSubscriptionCommand) (*domain.Subscription, *infrastructure.PlanView, error) {
+func (h *AdminUpdateSubscriptionHandler) Handle(ctx context.Context, cmd AdminUpdateSubscriptionCommand) (*AdminSubscriptionResponse, error) {
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
 	log = logger.WithHandler(log, "AdminUpdateSubscription")
@@ -35,23 +34,23 @@ func (h *AdminUpdateSubscriptionHandler) Handle(ctx context.Context, cmd AdminUp
 	sub, err := h.repo.GetByID(ctx, cmd.SubscriptionID)
 	if err != nil {
 		log.Error("failed to get subscription", slog.String("error", err.Error()))
-		return nil, nil, err
+		return nil, err
 	}
 	if sub == nil {
-		return nil, nil, domain.ErrSubscriptionNotFound
+		return nil, domain.ErrSubscriptionNotFound
 	}
 
 	// Apply updates via domain methods.
 	if cmd.PlanID != nil {
 		if err = sub.AdminUpdatePlan(*cmd.PlanID, cmd.AdminID); err != nil {
 			log.Warn("plan update failed", slog.String("error", err.Error()))
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if cmd.StartDate != nil && cmd.EndDate != nil {
 		if err = sub.AdminUpdateDates(*cmd.StartDate, *cmd.EndDate, cmd.AdminID); err != nil {
 			log.Warn("date update failed", slog.String("error", err.Error()))
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if cmd.PaymentAmount != nil {
@@ -61,13 +60,13 @@ func (h *AdminUpdateSubscriptionHandler) Handle(ctx context.Context, cmd AdminUp
 		}
 		if err = sub.AdminUpdatePayment(*cmd.PaymentAmount, discount, cmd.AdminID); err != nil {
 			log.Warn("payment update failed", slog.String("error", err.Error()))
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if cmd.AutoRenew != nil {
 		if err = sub.AdminUpdateAutoRenew(*cmd.AutoRenew, cmd.AdminID); err != nil {
 			log.Warn("auto-renew update failed", slog.String("error", err.Error()))
-			return nil, nil, err
+			return nil, err
 		}
 	}
 
@@ -75,34 +74,38 @@ func (h *AdminUpdateSubscriptionHandler) Handle(ctx context.Context, cmd AdminUp
 	tx, err := h.txStarter.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		log.Error("failed to begin tx", slog.String("error", err.Error()))
-		return nil, nil, err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
 	saved, err := h.repo.Save(ctx, tx, sub)
 	if err != nil {
 		log.Error("failed to save subscription", slog.String("error", err.Error()))
-		return nil, nil, err
+		return nil, err
 	}
 	events := saved.PullEvents()
 	if len(events) > 0 {
 		if err = h.eventPub.PublishSubscriptionEvents(ctx, tx, events...); err != nil {
 			log.Error("failed to publish events", slog.String("error", err.Error()))
-			return nil, nil, err
+			return nil, err
 		}
 	}
 
 	plan, err := h.planReader.GetByID(ctx, sub.PlanID)
 	if err != nil {
 		log.Error("failed to get plan", slog.String("error", err.Error()))
-		return nil, nil, err
+		return nil, err
 	}
 
 	if err = tx.Commit(ctx); err != nil {
 		log.Error("commit failed", slog.String("error", err.Error()))
-		return nil, nil, err
+		return nil, err
 	}
 
 	log.Info("subscription updated successfully")
-	return saved, plan, nil
+
+	resp := ToAdminSubscriptionResponse(saved)
+	resp.PlanTitle = plan.Title
+
+	return resp, nil
 }

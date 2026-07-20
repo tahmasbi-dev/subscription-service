@@ -142,10 +142,10 @@ WHERE id IN (
 `
 
 type LockOutboxMessagesParams struct {
-	LockedAt   pgtype.Timestamptz `json:"locked_at"`
-	LockedBy   pgtype.Text        `json:"locked_by"`
-	LockedAt_2 pgtype.Timestamptz `json:"locked_at_2"`
-	Limit      int32              `json:"limit"`
+	LockedAt    pgtype.Timestamptz `json:"locked_at"`
+	LockedBy    pgtype.Text        `json:"locked_by"`
+	StaleCutoff pgtype.Timestamptz `json:"stale_cutoff"`
+	Limit       int32              `json:"limit"`
 }
 
 type LockOutboxMessagesRow struct {
@@ -166,7 +166,7 @@ func (q *Queries) LockOutboxMessages(ctx context.Context, arg LockOutboxMessages
 	rows, err := q.db.Query(ctx, LockOutboxMessages,
 		arg.LockedAt,
 		arg.LockedBy,
-		arg.LockedAt_2,
+		arg.StaleCutoff,
 		arg.Limit,
 	)
 	if err != nil {

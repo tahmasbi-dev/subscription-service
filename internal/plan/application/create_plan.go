@@ -36,7 +36,7 @@ func NewCreatePlanHandler(
 	}
 }
 
-func (h *CreatePlanHandler) Handle(ctx context.Context, cmd CreatePlanCommand) (*domain.Plan, error) {
+func (h *CreatePlanHandler) Handle(ctx context.Context, cmd CreatePlanCommand) (*PlanResponse, error) {
 	start := time.Now()
 
 	// get enriched logger from context
@@ -125,6 +125,6 @@ func (h *CreatePlanHandler) Handle(ctx context.Context, cmd CreatePlanCommand) (
 		slog.Int64("plan_id", plan.ID),
 		slog.Duration("duration", time.Since(start)),
 	)
-
-	return plan, nil
+	resp := ToPlanResponse(plan)
+	return resp, nil
 }

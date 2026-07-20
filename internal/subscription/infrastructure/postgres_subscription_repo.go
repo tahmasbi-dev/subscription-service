@@ -35,7 +35,7 @@ func (s *SubscriptionRepo) Save(ctx context.Context, tx pgx.Tx, sub *domain.Subs
 	// Convert times, but set NULL if zero and status is pending
 	startDate := postgres.ToPgTimestamptz(&sub.StartDate)
 	endDate := postgres.ToPgTimestamptz(&sub.EndDate)
-	if sub.Status == domain.StatusPending {
+	if sub.Status != domain.StatusActive {
 		if sub.StartDate.IsZero() {
 			startDate = pgtype.Timestamptz{Valid: false}
 		}
@@ -45,24 +45,25 @@ func (s *SubscriptionRepo) Save(ctx context.Context, tx pgx.Tx, sub *domain.Subs
 	}
 
 	params := postgres.UpsertSubscriptionParams{
-		Column1:          id,
-		UserID:           sub.UserID,
-		PlanID:           sub.PlanID,
-		Status:           sub.Status.String(),
-		StartDate:        startDate,
-		EndDate:          endDate,
-		AutoRenewEnabled: sub.AutoRenewEnabled,
-		RenewalCount:     int32(sub.RenewalCount),
-		LastRenewalDate:  postgres.ToPgTimestamptz(&sub.LastRenewalDate),
-		PaymentAmount:    postgres.ToPgInt8(sub.PaymentAmount),
-		DiscountApplied:  int32(sub.DiscountApplied),
-		CancelledAt:      postgres.ToPgTimestamptz(sub.CancelledAt),
-		CreatedAt:        postgres.ToPgTimestamptz(&sub.CreatedAt),
-		CreatedBy:        pgtype.Text{Valid: false},
-		UpdatedAt:        postgres.ToPgTimestamptz(&sub.UpdatedAt),
-		UpdatedBy:        pgtype.Text{Valid: false},
-		DeletedAt:        pgtype.Timestamptz{Valid: false},
-		DeletedBy:        pgtype.Text{Valid: false},
+		Column1:              id,
+		UserID:               sub.UserID,
+		PlanID:               sub.PlanID,
+		Status:               sub.Status.String(),
+		StartDate:            startDate,
+		EndDate:              endDate,
+		AutoRenewEnabled:     sub.AutoRenewEnabled,
+		RenewalCount:         int32(sub.RenewalCount),
+		PaymentTransactionID: postgres.ToPgText(&sub.PaymentTransactionID),
+		LastRenewalDate:      postgres.ToPgTimestamptz(&sub.LastRenewalDate),
+		PaymentAmount:        postgres.ToPgInt8(sub.PaymentAmount),
+		DiscountApplied:      int32(sub.DiscountApplied),
+		CancelledAt:          postgres.ToPgTimestamptz(sub.CancelledAt),
+		CreatedAt:            postgres.ToPgTimestamptz(&sub.CreatedAt),
+		CreatedBy:            pgtype.Text{Valid: false},
+		UpdatedAt:            postgres.ToPgTimestamptz(&sub.UpdatedAt),
+		UpdatedBy:            pgtype.Text{Valid: false},
+		DeletedAt:            pgtype.Timestamptz{Valid: false},
+		DeletedBy:            pgtype.Text{Valid: false},
 	}
 
 	dbSub, err := qtx.UpsertSubscription(ctx, params)
@@ -168,9 +169,9 @@ func (s *SubscriptionRepo) ListAutoRenewDue(ctx context.Context) ([]*domain.Subs
 
 	subs := make([]*domain.Subscription, 0, len(dbSubs))
 	for _, dbSub := range dbSubs {
-		domainSub, err := s.ToDomain(dbSub)
-		if err != nil {
-			return nil, err
+		domainSub, cErr := s.ToDomain(dbSub)
+		if cErr != nil {
+			return nil, cErr
 		}
 		subs = append(subs, domainSub)
 	}
@@ -241,6 +242,23 @@ func (s *SubscriptionRepo) GetActiveByUserID(ctx context.Context, userID string)
 	return domainSub, nil
 }
 
+// ListPendingOlderThan retrieves pending subscriptions created before the cutoff time.
+func (s *SubscriptionRepo) ListPendingOlderThan(ctx context.Context, cutoff time.Time) ([]*domain.Subscription, error) {
+	dbSubs, err := s.queries.ListPendingOlderThan(ctx, postgres.ToPgTimestamptz(&cutoff))
+	if err != nil {
+		return nil, s.mapError(err)
+	}
+	subs := make([]*domain.Subscription, 0, len(dbSubs))
+	for _, dbSub := range dbSubs {
+		domainSub, cErr := s.ToDomain(dbSub)
+		if cErr != nil {
+			return nil, cErr
+		}
+		subs = append(subs, domainSub)
+	}
+	return subs, nil
+}
+
 func NewSubscriptionRepo(queries *postgres.Queries) *SubscriptionRepo {
 	return &SubscriptionRepo{queries}
 }
@@ -268,20 +286,21 @@ func (s *SubscriptionRepo) ToDomain(sub postgres.Subscription) (*domain.Subscrip
 	}
 
 	return &domain.Subscription{
-		ID:               id,
-		UserID:           sub.UserID,
-		PlanID:           sub.PlanID,
-		Status:           status,
-		StartDate:        sub.StartDate.Time,
-		EndDate:          sub.EndDate.Time,
-		AutoRenewEnabled: sub.AutoRenewEnabled,
-		RenewalCount:     int(sub.RenewalCount),
-		LastRenewalDate:  sub.LastRenewalDate.Time,
-		PaymentAmount:    paymentAmount,
-		DiscountApplied:  int(sub.DiscountApplied),
-		CancelledAt:      cancelledAt,
-		CreatedAt:        sub.CreatedAt.Time,
-		UpdatedAt:        sub.UpdatedAt.Time,
+		ID:                   id,
+		UserID:               sub.UserID,
+		PlanID:               sub.PlanID,
+		Status:               status,
+		StartDate:            sub.StartDate.Time,
+		EndDate:              sub.EndDate.Time,
+		AutoRenewEnabled:     sub.AutoRenewEnabled,
+		RenewalCount:         int(sub.RenewalCount),
+		LastRenewalDate:      sub.LastRenewalDate.Time,
+		PaymentAmount:        paymentAmount,
+		PaymentTransactionID: sub.PaymentTransactionID.String,
+		DiscountApplied:      int(sub.DiscountApplied),
+		CancelledAt:          cancelledAt,
+		CreatedAt:            sub.CreatedAt.Time,
+		UpdatedAt:            sub.UpdatedAt.Time,
 		// events is not mapped from DB; it's a runtime field
 	}, nil
 }

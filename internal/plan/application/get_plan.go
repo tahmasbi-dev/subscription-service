@@ -19,7 +19,7 @@ func NewGetPlanHandler(repo domain.Repository, logger *slog.Logger) *GetPlanHand
 }
 
 // Handle executes the get plan use case.
-func (h *GetPlanHandler) Handle(ctx context.Context, cmd GetPlanCommand) (*domain.Plan, error) {
+func (h *GetPlanHandler) Handle(ctx context.Context, cmd GetPlanCommand) (*PlanResponse, error) {
 	// Get enriched logger from context, fallback to base logger
 	log := logger.FromContext(ctx, h.logger) // assumes FromContext accepts a fallback
 	log = logger.WithComponent(log, "application")
@@ -49,5 +49,7 @@ func (h *GetPlanHandler) Handle(ctx context.Context, cmd GetPlanCommand) (*domai
 		slog.String("title", plan.Title),
 	)
 
-	return plan, nil
+	resp := ToPlanResponse(plan)
+
+	return resp, nil
 }

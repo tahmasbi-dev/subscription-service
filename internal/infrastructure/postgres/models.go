@@ -43,22 +43,23 @@ type Plan struct {
 }
 
 type Subscription struct {
-	ID               pgtype.UUID        `json:"id"`
-	UserID           string             `json:"user_id"`
-	PlanID           int64              `json:"plan_id"`
-	Status           string             `json:"status"`
-	StartDate        pgtype.Timestamptz `json:"start_date"`
-	EndDate          pgtype.Timestamptz `json:"end_date"`
-	AutoRenewEnabled bool               `json:"auto_renew_enabled"`
-	RenewalCount     int32              `json:"renewal_count"`
-	LastRenewalDate  pgtype.Timestamptz `json:"last_renewal_date"`
-	PaymentAmount    pgtype.Int8        `json:"payment_amount"`
-	DiscountApplied  int32              `json:"discount_applied"`
-	CancelledAt      pgtype.Timestamptz `json:"cancelled_at"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	CreatedBy        pgtype.Text        `json:"created_by"`
-	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
-	UpdatedBy        pgtype.Text        `json:"updated_by"`
-	DeletedAt        pgtype.Timestamptz `json:"deleted_at"`
-	DeletedBy        pgtype.Text        `json:"deleted_by"`
+	ID                   pgtype.UUID        `json:"id"`
+	UserID               string             `json:"user_id"`
+	PlanID               int64              `json:"plan_id"`
+	Status               string             `json:"status"`
+	StartDate            pgtype.Timestamptz `json:"start_date"`
+	EndDate              pgtype.Timestamptz `json:"end_date"`
+	AutoRenewEnabled     bool               `json:"auto_renew_enabled"`
+	RenewalCount         int32              `json:"renewal_count"`
+	LastRenewalDate      pgtype.Timestamptz `json:"last_renewal_date"`
+	PaymentAmount        pgtype.Int8        `json:"payment_amount"`
+	PaymentTransactionID pgtype.Text        `json:"payment_transaction_id"`
+	DiscountApplied      int32              `json:"discount_applied"`
+	CancelledAt          pgtype.Timestamptz `json:"cancelled_at"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	CreatedBy            pgtype.Text        `json:"created_by"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	UpdatedBy            pgtype.Text        `json:"updated_by"`
+	DeletedAt            pgtype.Timestamptz `json:"deleted_at"`
+	DeletedBy            pgtype.Text        `json:"deleted_by"`
 }

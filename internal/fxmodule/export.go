@@ -13,4 +13,7 @@ var AllModules = fx.Options(
 	HandlersModule,
 	ServerModule,
 	KafkaModule,
+	KafkaConsumerModule,
+	PaymentModule,
+	CronModule,
 )

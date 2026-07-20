@@ -76,7 +76,6 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 			Save(ctx, mockTx, gomock.Any()).
 			Return(plan, nil)
 
-		// Use gomock.Any() for the event to avoid pointer comparison issues.
 		mockEventPub.EXPECT().
 			PublishPlanEvents(ctx, mockTx, gomock.Any()).
 			Return(nil)
@@ -88,6 +87,7 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 		result, err := handler.Handle(ctx, baseCmd)
 
 		require.NoError(t, err)
+		assert.NotNil(t, result)
 		assert.Equal(t, plan.ID, result.ID)
 		assert.Equal(t, plan.Title, result.Title)
 	})

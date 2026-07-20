@@ -20,7 +20,7 @@ func NewGetPlanByTitleHandler(repo domain.Repository, logger *slog.Logger) *GetP
 }
 
 // Handle executes the use case.
-func (h *GetPlanByTitleHandler) Handle(ctx context.Context, cmd GetPlanByTitleCommand) (*domain.Plan, error) {
+func (h *GetPlanByTitleHandler) Handle(ctx context.Context, cmd GetPlanByTitleCommand) (*PlanResponse, error) {
 	// Get enriched logger from context, fallback to base logger
 	log := logger.FromContext(ctx, h.logger)
 	log = logger.WithComponent(log, "application")
@@ -46,5 +46,8 @@ func (h *GetPlanByTitleHandler) Handle(ctx context.Context, cmd GetPlanByTitleCo
 	}
 
 	log.Info("plan retrieved by title", slog.Int64("plan_id", plan.ID))
-	return plan, nil
+
+	resp := ToPlanResponse(plan)
+
+	return resp, nil
 }
