@@ -3,15 +3,17 @@ package fxmodule
 import (
 	"log/slog"
 	"subscription-service/internal/common/database"
-	subApplication "subscription-service/internal/subscription/application"
-	subInfra "subscription-service/internal/subscription/infrastructure"
-
-	"go.uber.org/fx"
-
-	planApplication "subscription-service/internal/plan/application"
+	planCommands "subscription-service/internal/plan/application/commands"
+	planQueries "subscription-service/internal/plan/application/queries"
 	planInfra "subscription-service/internal/plan/infrastructure"
 	planInterfaces "subscription-service/internal/plan/interfaces"
+	subApplication "subscription-service/internal/subscription/application"
+	subCommands "subscription-service/internal/subscription/application/commands"
+	subQueries "subscription-service/internal/subscription/application/queries"
+	subInfra "subscription-service/internal/subscription/infrastructure"
 	subInterfaces "subscription-service/internal/subscription/interfaces"
+
+	"go.uber.org/fx"
 )
 
 type HandlersParams struct {
@@ -32,22 +34,22 @@ type HandlersResult struct {
 
 	PlanHTTP                          *planInterfaces.HTTPHandler
 	SubscriptionHTTP                  *subInterfaces.HTTPHandler
-	ConfirmHandler                    *subApplication.ConfirmPaymentHandler
-	AutoRenewHandler                  *subApplication.AutoRenewHandler
-	ExpirationNotificationHandler     *subApplication.ExpirationNotificationHandler
-	CancelPendingSubscriptionsHandler *subApplication.CancelPendingSubscriptionsHandler
+	ConfirmHandler                    *subCommands.ConfirmPaymentHandler
+	AutoRenewHandler                  *subCommands.AutoRenewHandler
+	ExpirationNotificationHandler     *subCommands.ExpirationNotificationHandler
+	CancelPendingSubscriptionsHandler *subCommands.CancelPendingSubscriptionsHandler
 }
 
 // ProvideHandlers creates all HTTP handlers.
 func ProvideHandlers(params HandlersParams) HandlersResult {
 	// plan handlers
-	createPlanHandler := planApplication.NewCreatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
-	updatePlanHandler := planApplication.NewUpdatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
-	deactivatePlanHandler := planApplication.NewDeactivatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
-	getPlanHandler := planApplication.NewGetPlanHandler(params.PlanRepo, params.Log)
-	listPlanHandler := planApplication.NewListPlansHandler(params.PlanRepo, params.Log)
-	getByTitleHandler := planApplication.NewGetPlanByTitleHandler(params.PlanRepo, params.Log)
-	restoreHandler := planApplication.NewRestorePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
+	createPlanHandler := planCommands.NewCreatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
+	updatePlanHandler := planCommands.NewUpdatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
+	deactivatePlanHandler := planCommands.NewDeactivatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
+	restoreHandler := planCommands.NewRestorePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
+	getPlanHandler := planQueries.NewGetPlanHandler(params.PlanRepo, params.Log)
+	listPlanHandler := planQueries.NewListPlansHandler(params.PlanRepo, params.Log)
+	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(params.PlanRepo, params.Log)
 
 	planHTTP := planInterfaces.NewHTTPHandler(
 		createPlanHandler,
@@ -62,7 +64,7 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 
 	planReaderAdapter := subInfra.NewPlanReaderAdapter(params.PlanRepo)
 
-	confirmHandler := subApplication.NewConfirmPaymentHandler(
+	confirmHandler := subCommands.NewConfirmPaymentHandler(
 		params.SubRepo,
 		planReaderAdapter,
 		params.PoolTxStarter,
@@ -70,7 +72,7 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 		params.Log,
 	)
 
-	cancelPendingHandler := subApplication.NewCancelPendingSubscriptionsHandler(
+	cancelPendingHandler := subCommands.NewCancelPendingSubscriptionsHandler(
 		params.SubRepo,
 		params.SubOutbox,
 		params.PoolTxStarter,
@@ -78,8 +80,8 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 	)
 
 	// In ProvideHandlers or a separate provider function
-	autoRenewalProvider := subApplication.NewAutoRenewHandler(params.SubRepo, planReaderAdapter, params.PaymentClient, params.SubOutbox, params.PoolTxStarter, params.Log)
-	expirationHandler := subApplication.NewExpirationNotificationHandler(
+	autoRenewalProvider := subCommands.NewAutoRenewHandler(params.SubRepo, planReaderAdapter, params.PaymentClient, params.SubOutbox, params.PoolTxStarter, params.Log)
+	expirationHandler := subCommands.NewExpirationNotificationHandler(
 		params.SubRepo,
 		planReaderAdapter,
 		params.SubOutbox,
@@ -88,14 +90,14 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 	)
 
 	// subscription handlers
-	listPlansHandler := subApplication.NewListPlansHandler(planReaderAdapter, params.Log)
-	getStatusHandler := subApplication.NewGetSubscriptionStatusHandler(
+	listPlansHandler := subQueries.NewListPlansHandler(planReaderAdapter, params.Log)
+	getStatusHandler := subQueries.NewGetSubscriptionStatusHandler(
 		params.SubRepo,
 		planReaderAdapter,
 		params.Log,
 	)
-	purchaseHandler := subApplication.NewPurchaseSubscriptionHandler(planReaderAdapter, params.SubRepo, params.PoolTxStarter, params.PaymentClient, params.SubOutbox, params.Log)
-	renewHandler := subApplication.NewRenewSubscriptionHandler(
+	purchaseHandler := subCommands.NewPurchaseSubscriptionHandler(planReaderAdapter, params.SubRepo, params.PoolTxStarter, params.PaymentClient, params.SubOutbox, params.Log)
+	renewHandler := subCommands.NewRenewSubscriptionHandler(
 		planReaderAdapter,
 		params.SubRepo,
 		params.PoolTxStarter,
@@ -103,13 +105,13 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 		params.SubOutbox,
 		params.Log,
 	)
-	cancelAutoRenewHandler := subApplication.NewCancelAutoRenewHandler(
+	cancelAutoRenewHandler := subCommands.NewCancelAutoRenewHandler(
 		params.SubRepo,
 		params.SubOutbox,
 		params.PoolTxStarter,
 		params.Log,
 	)
-	enableAutoRenewHandler := subApplication.NewEnableAutoRenewHandler(
+	enableAutoRenewHandler := subCommands.NewEnableAutoRenewHandler(
 		params.SubRepo,
 		params.SubOutbox,
 		params.PoolTxStarter,
@@ -117,12 +119,12 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 	)
 
 	// admin handlers
-	adminCreateHandler := subApplication.NewAdminCreateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
-	adminGetHandler := subApplication.NewAdminGetSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log)
-	adminListHandler := subApplication.NewAdminListSubscriptionsHandler(params.SubRepo, params.Log)
-	adminUpdateHandler := subApplication.NewAdminUpdateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log, params.SubOutbox, params.PoolTxStarter)
-	adminCancelHandler := subApplication.NewAdminCancelSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
-	adminExtendHandler := subApplication.NewAdminExtendSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
+	adminCreateHandler := subCommands.NewAdminCreateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
+	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log)
+	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(params.SubRepo, params.Log)
+	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log, params.SubOutbox, params.PoolTxStarter)
+	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
+	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
 
 	subHTTP := subInterfaces.NewHTTPHandler(
 		listPlansHandler,

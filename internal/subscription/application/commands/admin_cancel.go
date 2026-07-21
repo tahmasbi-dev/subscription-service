@@ -1,0 +1,112 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"subscription-service/internal/subscription/application"
+
+	"github.com/jackc/pgx/v5"
+
+	"subscription-service/internal/subscription/domain"
+	"subscription-service/pkg/logger"
+)
+
+type AdminCancelSubscriptionHandler struct {
+	repo      domain.Repository
+	eventPub  application.EventPublisher
+	txStarter application.TransactionStarter
+	logger    *slog.Logger
+}
+
+func NewAdminCancelSubscriptionHandler(
+	repo domain.Repository,
+	eventPub application.EventPublisher,
+	txStarter application.TransactionStarter,
+	logger *slog.Logger,
+) *AdminCancelSubscriptionHandler {
+	return &AdminCancelSubscriptionHandler{
+		repo:      repo,
+		eventPub:  eventPub,
+		txStarter: txStarter,
+		logger:    logger,
+	}
+}
+
+func (h *AdminCancelSubscriptionHandler) Handle(ctx context.Context, cmd AdminCancelSubscriptionCommand) (*application.AdminSubscriptionResponse, error) {
+	log := logger.FromContext(ctx, h.logger)
+	log = logger.WithComponent(log, "application")
+	log = logger.WithHandler(log, "AdminCancelSubscription")
+	log = logger.WithFields(log, map[string]interface{}{
+		"use_case": "AdminCancelSubscription",
+		"sub_id":   cmd.SubscriptionID,
+		"admin_id": cmd.AdminID,
+	})
+
+	log.Info("admin cancel subscription started")
+
+	// Retrieve subscription.
+	sub, err := h.repo.GetByID(ctx, cmd.SubscriptionID)
+	if err != nil {
+		log.Error("failed to get subscription", slog.String("error", err.Error()))
+		return nil, err
+	}
+	if sub == nil {
+		log.Warn("subscription not found")
+		return nil, domain.ErrSubscriptionNotFound
+	}
+	if sub.Status != domain.StatusActive {
+		log.Warn("subscription is not active", slog.String("status", sub.Status.String()))
+		return nil, domain.ErrSubscriptionNotActive
+	}
+
+	// Apply domain cancellation.
+	if err = sub.Cancel(); err != nil {
+		log.Warn("domain cancel failed", slog.String("error", err.Error()))
+		return nil, err
+	}
+	log.Debug("domain cancel applied")
+
+	// Start transaction.
+	tx, err := h.txStarter.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		log.Error("failed to begin transaction", slog.String("error", err.Error()))
+		return nil, fmt.Errorf("failed to begin tx: %w", err)
+	}
+	defer func() {
+		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			log.Error("rollback failed", slog.String("error", rbErr.Error()))
+		}
+	}()
+
+	// Save the updated subscription.
+	saved, err := h.repo.Save(ctx, tx, sub)
+	if err != nil {
+		log.Error("failed to save subscription", slog.String("error", err.Error()))
+		return nil, err
+	}
+	log.Debug("subscription saved", slog.String("sub_id", saved.ID))
+
+	// Publish events.
+	events := saved.PullEvents()
+	if len(events) > 0 {
+		if err := h.eventPub.PublishSubscriptionEvents(ctx, tx, events...); err != nil {
+			log.Error("failed to publish events", slog.String("error", err.Error()))
+			return nil, err
+		}
+		log.Info("events published", slog.Int("count", len(events)))
+	}
+
+	// Commit transaction.
+	if err := tx.Commit(ctx); err != nil {
+		log.Error("commit failed", slog.String("error", err.Error()))
+		return nil, fmt.Errorf("failed to commit tx: %w", err)
+	}
+
+	log.Info("subscription cancelled successfully", slog.String("sub_id", saved.ID))
+
+	resp := application.ToAdminSubscriptionResponse(saved)
+
+	return resp, nil
+}

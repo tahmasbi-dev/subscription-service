@@ -17,6 +17,7 @@
 # Dependency files (commit go.sum, ignore go.sum if vendor is used)
 # go.sum is usually committed, but if you vendor dependencies:
 vendor/
+/postman
 
 # Build artifacts
 /bin/
@@ -73,6 +74,7 @@ configs/*.local.yml
 *.code-workspace
 .vscode-test/
 .vscode/extensions.json
+.postman
 
 # IntelliJ / GoLand / WebStorm / etc
 .idea/

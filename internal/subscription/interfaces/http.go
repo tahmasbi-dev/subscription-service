@@ -3,11 +3,12 @@ package interfaces
 import (
 	"log/slog"
 	"strconv"
+	subCommands "subscription-service/internal/subscription/application/commands"
+	subQueries "subscription-service/internal/subscription/application/queries"
 	appError "subscription-service/pkg/errors"
 
 	"github.com/gofiber/fiber/v3"
 
-	"subscription-service/internal/subscription/application"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/pkg/httpx"
 	"subscription-service/pkg/logger"
@@ -16,35 +17,35 @@ import (
 // HTTPHandler handles HTTP requests for Subscription operations.
 type HTTPHandler struct {
 	// User-facing handlers
-	listPlansHandler       *application.ListPlansHandler
-	purchaseHandler        *application.PurchaseSubscriptionHandler
-	getStatusHandler       *application.GetSubscriptionStatusHandler
-	cancelAutoRenewHandler *application.CancelAutoRenewHandler
-	enableAutoRenewHandler *application.EnableAutoRenewHandler
-	renewHandler           *application.RenewSubscriptionHandler
+	listPlansHandler       *subQueries.ListPlansHandler
+	purchaseHandler        *subCommands.PurchaseSubscriptionHandler
+	getStatusHandler       *subQueries.GetSubscriptionStatusHandler
+	cancelAutoRenewHandler *subCommands.CancelAutoRenewHandler
+	enableAutoRenewHandler *subCommands.EnableAutoRenewHandler
+	renewHandler           *subCommands.RenewSubscriptionHandler
 	// Admin handlers
-	adminCreateHandler *application.AdminCreateSubscriptionHandler
-	adminGetHandler    *application.AdminGetSubscriptionHandler
-	adminListHandler   *application.AdminListSubscriptionsHandler
-	adminUpdateHandler *application.AdminUpdateSubscriptionHandler
-	adminCancelHandler *application.AdminCancelSubscriptionHandler
-	adminExtendHandler *application.AdminExtendSubscriptionHandler
+	adminCreateHandler *subCommands.AdminCreateSubscriptionHandler
+	adminGetHandler    *subQueries.AdminGetSubscriptionHandler
+	adminListHandler   *subQueries.AdminListSubscriptionsHandler
+	adminUpdateHandler *subCommands.AdminUpdateSubscriptionHandler
+	adminCancelHandler *subCommands.AdminCancelSubscriptionHandler
+	adminExtendHandler *subCommands.AdminExtendSubscriptionHandler
 }
 
 // NewHTTPHandler creates a new Subscription HTTP handler.
 func NewHTTPHandler(
-	listPlansHandler *application.ListPlansHandler,
-	purchaseHandler *application.PurchaseSubscriptionHandler,
-	getStatusHandler *application.GetSubscriptionStatusHandler,
-	cancelAutoRenewHandler *application.CancelAutoRenewHandler,
-	enableAutoRenewHandler *application.EnableAutoRenewHandler,
-	renewHandler *application.RenewSubscriptionHandler,
-	adminCreateHandler *application.AdminCreateSubscriptionHandler,
-	adminGetHandler *application.AdminGetSubscriptionHandler,
-	adminListHandler *application.AdminListSubscriptionsHandler,
-	adminUpdateHandler *application.AdminUpdateSubscriptionHandler,
-	adminCancelHandler *application.AdminCancelSubscriptionHandler,
-	adminExtendHandler *application.AdminExtendSubscriptionHandler,
+	listPlansHandler *subQueries.ListPlansHandler,
+	purchaseHandler *subCommands.PurchaseSubscriptionHandler,
+	getStatusHandler *subQueries.GetSubscriptionStatusHandler,
+	cancelAutoRenewHandler *subCommands.CancelAutoRenewHandler,
+	enableAutoRenewHandler *subCommands.EnableAutoRenewHandler,
+	renewHandler *subCommands.RenewSubscriptionHandler,
+	adminCreateHandler *subCommands.AdminCreateSubscriptionHandler,
+	adminGetHandler *subQueries.AdminGetSubscriptionHandler,
+	adminListHandler *subQueries.AdminListSubscriptionsHandler,
+	adminUpdateHandler *subCommands.AdminUpdateSubscriptionHandler,
+	adminCancelHandler *subCommands.AdminCancelSubscriptionHandler,
+	adminExtendHandler *subCommands.AdminExtendSubscriptionHandler,
 ) *HTTPHandler {
 	return &HTTPHandler{
 		listPlansHandler:       listPlansHandler,
@@ -92,7 +93,7 @@ func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 		slog.Any("roles", roles),
 	)
 
-	cmd := application.ListPlansCommand{Role: roles}
+	cmd := subQueries.ListPlansQuery{Role: roles}
 
 	plans, err := h.listPlansHandler.Handle(ctx, cmd)
 	if err != nil {
@@ -133,7 +134,7 @@ func (h *HTTPHandler) Purchase(c fiber.Ctx) error {
 		return httpx.Error(c, fiber.StatusBadRequest, "INVALID_REQUEST_BODY", "ساختار بدنه نامعتبر است.")
 	}
 
-	cmd := application.PurchaseSubscriptionCommand{
+	cmd := subCommands.PurchaseSubscriptionCommand{
 		UserID:    userID,
 		PlanID:    req.PlanID,
 		AutoRenew: req.AutoRenew,
@@ -170,7 +171,7 @@ func (h *HTTPHandler) GetStatus(c fiber.Ctx) error {
 
 	ctx := logger.WithContext(c.Context(), reqLogger)
 
-	cmd := application.GetUserSubscriptionStatusCommand{
+	cmd := subQueries.GetUserSubscriptionStatusQuery{
 		UserID: userID,
 	}
 
@@ -215,7 +216,7 @@ func (h *HTTPHandler) CancelAutoRenew(c fiber.Ctx) error {
 		// We'll just ignore if there's an error (since no required fields).
 	}
 
-	cmd := application.CancelAutoRenewCommand{
+	cmd := subCommands.CancelAutoRenewCommand{
 		UserID: userID,
 	}
 
@@ -263,7 +264,7 @@ func (h *HTTPHandler) EnableAutoRenew(c fiber.Ctx) error {
 	// We could ignore it, or we could use it to decide enable/disable, but we have separate endpoints.
 	// We'll just pass the command.
 
-	cmd := application.EnableAutoRenewCommand{
+	cmd := subCommands.EnableAutoRenewCommand{
 		UserID: userID,
 	}
 
@@ -307,7 +308,7 @@ func (h *HTTPHandler) Renew(c fiber.Ctx) error {
 		return httpx.Error(c, fiber.StatusBadRequest, appError.ErrInvalidRequestBody, "ساختار درخواست نامعتبر است.")
 	}
 
-	cmd := application.RenewSubscriptionCommand{
+	cmd := subCommands.RenewSubscriptionCommand{
 		UserID: userID,
 		PlanID: req.PlanID,
 	}
@@ -361,7 +362,7 @@ func (h *HTTPHandler) CreateSubscription(c fiber.Ctx) error {
 		return h.handleError(c, domain.ErrInvalidInput)
 	}
 
-	cmd := application.AdminCreateSubscriptionCommand{
+	cmd := subCommands.AdminCreateSubscriptionCommand{
 		AdminID:         adminID,
 		UserID:          req.UserID,
 		PlanID:          req.PlanID,
@@ -415,7 +416,7 @@ func (h *HTTPHandler) GetSubscription(c fiber.Ctx) error {
 		return h.handleError(c, domain.ErrInvalidSubscriptionID)
 	}
 
-	cmd := application.AdminGetSubscriptionCommand{
+	cmd := subQueries.GetSubscriptionByIDQuery{
 		SubscriptionID: subID,
 	}
 
@@ -481,7 +482,7 @@ func (h *HTTPHandler) ListSubscriptions(c fiber.Ctx) error {
 		}
 	}
 
-	cmd := application.AdminListSubscriptionsCommand{
+	cmd := subQueries.AdminListSubscriptionsQuery{
 		UserID: userID,
 		Status: status,
 		PlanID: planID,
@@ -536,7 +537,7 @@ func (h *HTTPHandler) UpdateSubscription(c fiber.Ctx) error {
 	}
 
 	// Build command with only fields that were sent.
-	cmd := application.AdminUpdateSubscriptionCommand{
+	cmd := subCommands.AdminUpdateSubscriptionCommand{
 		AdminID:        adminID,
 		SubscriptionID: subID,
 	}
@@ -599,7 +600,7 @@ func (h *HTTPHandler) CancelSubscription(c fiber.Ctx) error {
 		return h.handleError(c, domain.ErrInvalidSubscriptionID)
 	}
 
-	cmd := application.AdminCancelSubscriptionCommand{
+	cmd := subCommands.AdminCancelSubscriptionCommand{
 		AdminID:        adminID,
 		SubscriptionID: subID,
 	}
@@ -654,7 +655,7 @@ func (h *HTTPHandler) ExtendSubscription(c fiber.Ctx) error {
 		return h.handleError(c, domain.ErrInvalidInput)
 	}
 
-	cmd := application.AdminExtendSubscriptionCommand{
+	cmd := subCommands.AdminExtendSubscriptionCommand{
 		AdminID:        adminID,
 		SubscriptionID: subID,
 		Days:           req.Days,

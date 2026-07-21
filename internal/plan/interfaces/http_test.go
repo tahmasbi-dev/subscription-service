@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	planCommands "subscription-service/internal/plan/application/commands"
+	planQueries "subscription-service/internal/plan/application/queries"
 	appError "subscription-service/pkg/errors"
 	"testing"
 	"time"
@@ -19,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"subscription-service/internal/plan/application"
 	"subscription-service/internal/plan/application/mocks"
 	"subscription-service/internal/plan/domain"
 )
@@ -49,13 +50,13 @@ func newTestApp(t *testing.T, userID string) *testApp {
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Build application handlers with mocks.
-	createHandler := application.NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
-	deactivateHandler := application.NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
-	getHandler := application.NewGetPlanHandler(mockRepo, discardLogger)
-	listHandler := application.NewListPlansHandler(mockRepo, discardLogger)
-	getByTitleHandler := application.NewGetPlanByTitleHandler(mockRepo, discardLogger)
-	updateHandler := application.NewUpdatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
-	restoreHandler := application.NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
+	createHandler := planCommands.NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
+	deactivateHandler := planCommands.NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
+	getHandler := planQueries.NewGetPlanHandler(mockRepo, discardLogger)
+	listHandler := planQueries.NewListPlansHandler(mockRepo, discardLogger)
+	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(mockRepo, discardLogger)
+	updateHandler := planCommands.NewUpdatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
+	restoreHandler := planCommands.NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
 
 	httpHandler := NewHTTPHandler(
 		createHandler,
@@ -663,7 +664,7 @@ func TestGetPlanByTitle(t *testing.T) {
 			setupMocks: func(mockRepo *mocks.MockRepository) {
 				plan := createValidPlan(t, 1, "Plan A")
 				mockRepo.EXPECT().
-					GetByTitle(gomock.Any(), "Plan A").
+					GetByTitle(gomock.Any(), "plan a").
 					Return(plan, nil)
 			},
 			expectedStatus: fiber.StatusOK,
@@ -682,7 +683,7 @@ func TestGetPlanByTitle(t *testing.T) {
 			titleQuery: "NonExistent",
 			setupMocks: func(mockRepo *mocks.MockRepository) {
 				mockRepo.EXPECT().
-					GetByTitle(gomock.Any(), "NonExistent").
+					GetByTitle(gomock.Any(), "nonexistent").
 					Return(nil, domain.ErrPlanNotFound)
 			},
 			expectedStatus: fiber.StatusNotFound,
@@ -694,7 +695,7 @@ func TestGetPlanByTitle(t *testing.T) {
 			titleQuery: "Plan B",
 			setupMocks: func(mockRepo *mocks.MockRepository) {
 				mockRepo.EXPECT().
-					GetByTitle(gomock.Any(), "Plan B").
+					GetByTitle(gomock.Any(), "plan b").
 					Return(nil, errors.New("db connection lost"))
 			},
 			expectedStatus: fiber.StatusInternalServerError,

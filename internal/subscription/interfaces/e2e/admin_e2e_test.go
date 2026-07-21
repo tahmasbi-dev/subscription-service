@@ -8,6 +8,10 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"subscription-service/internal/plan/application/commands"
+	planQueries "subscription-service/internal/plan/application/queries"
+	subCommands "subscription-service/internal/subscription/application/commands"
+	subQueries "subscription-service/internal/subscription/application/queries"
 	appError "subscription-service/pkg/errors"
 	"testing"
 	"time"
@@ -21,11 +25,9 @@ import (
 	"subscription-service/internal/common/database"
 	"subscription-service/internal/common/outbox"
 	"subscription-service/internal/infrastructure/postgres"
-	planApp "subscription-service/internal/plan/application"
 	planInfra "subscription-service/internal/plan/infrastructure"
 	planInterfaces "subscription-service/internal/plan/interfaces"
 	"subscription-service/internal/router"
-	subApp "subscription-service/internal/subscription/application"
 	subInfra "subscription-service/internal/subscription/infrastructure"
 	subInterfaces "subscription-service/internal/subscription/interfaces"
 	"subscription-service/pkg/testutil"
@@ -40,7 +42,7 @@ type testAppAdmin struct {
 	outboxRepo   outbox.Repository
 	planHTTP     *planInterfaces.HTTPHandler
 	subHTTP      *subInterfaces.HTTPHandler
-	adminHandler *subApp.AdminCreateSubscriptionHandler
+	adminHandler *subCommands.AdminCreateSubscriptionHandler
 }
 
 func newTestAppAdmin(t *testing.T) *testAppAdmin {
@@ -56,13 +58,13 @@ func newTestAppAdmin(t *testing.T) *testAppAdmin {
 	outboxAdapterSub := subInfra.NewOutboxAdapter(outboxRepo)
 
 	// Plan handlers
-	createHandler := planApp.NewCreatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
-	updateHandler := planApp.NewUpdatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
-	deactivateHandler := planApp.NewDeactivatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
-	getHandler := planApp.NewGetPlanHandler(planRepo, discardLogger)
-	listHandler := planApp.NewListPlansHandler(planRepo, discardLogger)
-	getByTitleHandler := planApp.NewGetPlanByTitleHandler(planRepo, discardLogger)
-	restoreHandler := planApp.NewRestorePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
+	createHandler := commands.NewCreatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
+	updateHandler := commands.NewUpdatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
+	deactivateHandler := commands.NewDeactivatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
+	getHandler := planQueries.NewGetPlanHandler(planRepo, discardLogger)
+	listHandler := planQueries.NewListPlansHandler(planRepo, discardLogger)
+	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(planRepo, discardLogger)
+	restoreHandler := commands.NewRestorePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
 
 	planHTTP := planInterfaces.NewHTTPHandler(
 		createHandler,
@@ -78,22 +80,22 @@ func newTestAppAdmin(t *testing.T) *testAppAdmin {
 	planReader := subInfra.NewPlanReaderAdapter(planRepo)
 
 	// Build all admin handlers
-	adminCreateHandler := subApp.NewAdminCreateSubscriptionHandler(
+	adminCreateHandler := subCommands.NewAdminCreateSubscriptionHandler(
 		planReader,
 		subRepo,
 		outboxAdapterSub,
 		txStarter,
 		discardLogger,
 	)
-	adminGetHandler := subApp.NewAdminGetSubscriptionHandler(
+	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(
 		planReader,
 		subRepo,
 		discardLogger,
 	)
-	adminListHandler := subApp.NewAdminListSubscriptionsHandler(subRepo, discardLogger)
-	adminUpdateHandler := subApp.NewAdminUpdateSubscriptionHandler(planReader, subRepo, discardLogger, outboxAdapterSub, txStarter)
-	adminCancelHandler := subApp.NewAdminCancelSubscriptionHandler(subRepo, outboxAdapterSub, txStarter, discardLogger)
-	adminExtendHandler := subApp.NewAdminExtendSubscriptionHandler(subRepo, outboxAdapterSub, txStarter, discardLogger)
+	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(subRepo, discardLogger)
+	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReader, subRepo, discardLogger, outboxAdapterSub, txStarter)
+	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(subRepo, outboxAdapterSub, txStarter, discardLogger)
+	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(subRepo, outboxAdapterSub, txStarter, discardLogger)
 
 	// Subscription HTTP handler with all admin handlers
 	subHTTP := subInterfaces.NewHTTPHandler(

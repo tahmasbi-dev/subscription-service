@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	planDomain "subscription-service/internal/plan/domain"
+	subCommands "subscription-service/internal/subscription/application/commands"
+	subQueries "subscription-service/internal/subscription/application/queries"
 	"testing"
 	"time"
 
@@ -18,7 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	"subscription-service/internal/subscription/application"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/internal/subscription/infrastructure"
@@ -50,7 +51,7 @@ func newTestSubscriptionAppForCreate(t *testing.T, userID string) *testSubscript
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Build the admin create handler with mocks.
-	adminCreateHandler := application.NewAdminCreateSubscriptionHandler(
+	adminCreateHandler := subCommands.NewAdminCreateSubscriptionHandler(
 		mockPlanReader,
 		mockRepo,
 		mockEventPub,
@@ -434,7 +435,7 @@ func newTestSubscriptionAppForGet(t *testing.T, userID string) *testSubscription
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	adminGetHandler := application.NewAdminGetSubscriptionHandler(
+	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(
 		mockPlanReader,
 		mockRepo,
 		discardLogger,
@@ -638,7 +639,7 @@ func newTestSubscriptionAppForList(t *testing.T, userID string) *testSubscriptio
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Build the admin list handler with the mocked repository.
-	adminListHandler := application.NewAdminListSubscriptionsHandler(mockRepo, discardLogger)
+	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(mockRepo, discardLogger)
 
 	// Other handlers are nil.
 	httpHandler := NewHTTPHandler(
@@ -956,7 +957,7 @@ func newTestSubscriptionAppForUpdate(t *testing.T, userID string) *testSubscript
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Build the admin update handler with mocks.
-	adminUpdateHandler := application.NewAdminUpdateSubscriptionHandler(
+	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(
 		mockPlanReader,
 		mockRepo,
 		discardLogger,
@@ -1575,7 +1576,7 @@ func newTestSubscriptionAppForExtend(t *testing.T, userID string) *testSubscript
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	adminExtendHandler := application.NewAdminExtendSubscriptionHandler(
+	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(
 		mockRepo,
 		mockEventPub,
 		mockTxStarter,
@@ -1922,7 +1923,7 @@ func newTestSubscriptionAppForPurchase(t *testing.T, userID string) *testSubscri
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	purchaseHandler := application.NewPurchaseSubscriptionHandler(
+	purchaseHandler := subCommands.NewPurchaseSubscriptionHandler(
 		mockPlanReader,
 		mockRepo,
 		mockTxStarter,
@@ -2237,7 +2238,7 @@ func newTestSubscriptionAppForGetStatus(t *testing.T, userID string) *testSubscr
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Real GetSubscriptionStatusHandler with mocked dependencies.
-	getStatusHandler := application.NewGetSubscriptionStatusHandler(
+	getStatusHandler := subQueries.NewGetSubscriptionStatusHandler(
 		mockRepo, // order: repo first, then planReader (as per the actual constructor)
 		mockPlanReader,
 		discardLogger,
@@ -2465,7 +2466,7 @@ func newTestSubscriptionAppForCancelAutoRenew(t *testing.T, userID string) *test
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	cancelAutoRenewHandler := application.NewCancelAutoRenewHandler(
+	cancelAutoRenewHandler := subCommands.NewCancelAutoRenewHandler(
 		mockRepo,
 		mockEventPub,
 		mockTxStarter,
@@ -2655,7 +2656,7 @@ func newTestSubscriptionAppForEnableAutoRenew(t *testing.T, userID string) *test
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	enableAutoRenewHandler := application.NewEnableAutoRenewHandler(
+	enableAutoRenewHandler := subCommands.NewEnableAutoRenewHandler(
 		mockRepo,
 		mockEventPub,
 		mockTxStarter,
@@ -2855,7 +2856,7 @@ func newTestSubscriptionAppForRenew(t *testing.T, userID string) *testSubscripti
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	renewHandler := application.NewRenewSubscriptionHandler(
+	renewHandler := subCommands.NewRenewSubscriptionHandler(
 		mockPlanReader,
 		mockRepo,
 		mockTxStarter,

@@ -8,6 +8,10 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	planCommands "subscription-service/internal/plan/application/commands"
+	planQueries "subscription-service/internal/plan/application/queries"
+	subCommands "subscription-service/internal/subscription/application/commands"
+	subQueries "subscription-service/internal/subscription/application/queries"
 	subInfra "subscription-service/internal/subscription/infrastructure"
 	appError "subscription-service/pkg/errors"
 	"subscription-service/pkg/logger"
@@ -22,7 +26,6 @@ import (
 	"subscription-service/internal/common/database"
 	"subscription-service/internal/common/outbox"
 	"subscription-service/internal/infrastructure/postgres"
-	planApp "subscription-service/internal/plan/application"
 	planInfra "subscription-service/internal/plan/infrastructure"
 	planInterfaces "subscription-service/internal/plan/interfaces"
 	"subscription-service/internal/router"
@@ -59,20 +62,20 @@ func newTestApp(t *testing.T, paymentGateway subApp.PaymentGateway) *testApp {
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	outboxAdapter := planInfra.NewOutboxAdapter(outboxRepo)
 
-	createHandler := planApp.NewCreatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
-	updateHandler := planApp.NewUpdatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
-	deactivateHandler := planApp.NewDeactivatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
-	getHandler := planApp.NewGetPlanHandler(planRepo, discardLogger)
-	listHandler := planApp.NewListPlansHandler(planRepo, discardLogger)
-	getByTitleHandler := planApp.NewGetPlanByTitleHandler(planRepo, discardLogger)
-	restoreHandler := planApp.NewRestorePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
+	createHandler := planCommands.NewCreatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
+	updateHandler := planCommands.NewUpdatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
+	deactivateHandler := planCommands.NewDeactivatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
+	getHandler := planQueries.NewGetPlanHandler(planRepo, discardLogger)
+	listHandler := planQueries.NewListPlansHandler(planRepo, discardLogger)
+	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(planRepo, discardLogger)
+	restoreHandler := planCommands.NewRestorePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
 
-	adminCreateHandler := subApp.NewAdminCreateSubscriptionHandler(planReader, subRepo, subOutbox, poolTxStarter, log)
-	adminGetHandler := subApp.NewAdminGetSubscriptionHandler(planReader, subRepo, log)
-	adminListHandler := subApp.NewAdminListSubscriptionsHandler(subRepo, log)
-	adminUpdateHandler := subApp.NewAdminUpdateSubscriptionHandler(planReader, subRepo, log, subOutbox, poolTxStarter)
-	adminCancelHandler := subApp.NewAdminCancelSubscriptionHandler(subRepo, subOutbox, poolTxStarter, log)
-	adminExtendHandler := subApp.NewAdminExtendSubscriptionHandler(subRepo, subOutbox, poolTxStarter, log)
+	adminCreateHandler := subCommands.NewAdminCreateSubscriptionHandler(planReader, subRepo, subOutbox, poolTxStarter, log)
+	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(planReader, subRepo, log)
+	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(subRepo, log)
+	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReader, subRepo, log, subOutbox, poolTxStarter)
+	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(subRepo, subOutbox, poolTxStarter, log)
+	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(subRepo, subOutbox, poolTxStarter, log)
 
 	planHTTP := planInterfaces.NewHTTPHandler(
 		createHandler,
@@ -85,9 +88,9 @@ func newTestApp(t *testing.T, paymentGateway subApp.PaymentGateway) *testApp {
 		discardLogger,
 	)
 
-	var purchaseHandler *subApp.PurchaseSubscriptionHandler
+	var purchaseHandler *subCommands.PurchaseSubscriptionHandler
 	if paymentGateway != nil {
-		purchaseHandler = subApp.NewPurchaseSubscriptionHandler(
+		purchaseHandler = subCommands.NewPurchaseSubscriptionHandler(
 			planReader,
 			subRepo,
 			poolTxStarter,
@@ -96,12 +99,12 @@ func newTestApp(t *testing.T, paymentGateway subApp.PaymentGateway) *testApp {
 			log,
 		)
 	}
-	getSubscriptionStatus := subApp.NewGetSubscriptionStatusHandler(subRepo, planReader, log)
-	enableAutoRewnew := subApp.NewEnableAutoRenewHandler(subRepo, subOutbox, txStarter, log)
-	cancelAutoRenew := subApp.NewCancelAutoRenewHandler(subRepo, subOutbox, txStarter, log)
-	renew := subApp.NewRenewSubscriptionHandler(planReader, subRepo, txStarter, paymentGateway, subOutbox, log)
+	getSubscriptionStatus := subQueries.NewGetSubscriptionStatusHandler(subRepo, planReader, log)
+	enableAutoRewnew := subCommands.NewEnableAutoRenewHandler(subRepo, subOutbox, txStarter, log)
+	cancelAutoRenew := subCommands.NewCancelAutoRenewHandler(subRepo, subOutbox, txStarter, log)
+	renew := subCommands.NewRenewSubscriptionHandler(planReader, subRepo, txStarter, paymentGateway, subOutbox, log)
 	// Subscription handlers
-	subListPlansHandler := subApp.NewListPlansHandler(planReader, discardLogger)
+	subListPlansHandler := subQueries.NewListPlansHandler(planReader, discardLogger)
 	subHTTP := subInterfaces.NewHTTPHandler(subListPlansHandler, purchaseHandler, getSubscriptionStatus, cancelAutoRenew, enableAutoRewnew, renew, adminCreateHandler, adminGetHandler, adminListHandler, adminUpdateHandler, adminCancelHandler, adminExtendHandler)
 
 	app := fiber.New()

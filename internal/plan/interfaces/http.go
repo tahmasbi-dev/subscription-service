@@ -3,37 +3,38 @@ package interfaces
 import (
 	"log/slog"
 	"strconv"
+	planCommands "subscription-service/internal/plan/application/commands"
+	planQueries "subscription-service/internal/plan/application/queries"
 	appError "subscription-service/pkg/errors"
 	"subscription-service/pkg/httpx"
 	"subscription-service/pkg/logger"
 
 	"github.com/gofiber/fiber/v3"
 
-	"subscription-service/internal/plan/application"
 	"subscription-service/internal/plan/domain"
 )
 
 // HTTPHandler handles HTTP requests for Plan operations using Fiber.
 type HTTPHandler struct {
-	createHandler     *application.CreatePlanHandler
-	updateHandler     *application.UpdatePlanHandler
-	deactivateHandler *application.DeactivatePlanHandler
-	getHandler        *application.GetPlanHandler
-	listHandler       *application.ListPlansHandler
-	getByTitleHandler *application.GetPlanByTitleHandler
-	restoreHandler    *application.RestorePlanHandler
+	createHandler     *planCommands.CreatePlanHandler
+	updateHandler     *planCommands.UpdatePlanHandler
+	deactivateHandler *planCommands.DeactivatePlanHandler
+	getHandler        *planQueries.GetPlanHandler
+	listHandler       *planQueries.ListPlansHandler
+	getByTitleHandler *planQueries.GetPlanByTitleHandler
+	restoreHandler    *planCommands.RestorePlanHandler
 	logger            *slog.Logger
 }
 
 // NewHTTPHandler creates a new Plan HTTP handler.
 func NewHTTPHandler(
-	createHandler *application.CreatePlanHandler,
-	deactivateHandler *application.DeactivatePlanHandler,
-	getHandler *application.GetPlanHandler,
-	listHandler *application.ListPlansHandler,
-	getByTitleHandler *application.GetPlanByTitleHandler,
-	updateHandler *application.UpdatePlanHandler,
-	restoreHandler *application.RestorePlanHandler,
+	createHandler *planCommands.CreatePlanHandler,
+	deactivateHandler *planCommands.DeactivatePlanHandler,
+	getHandler *planQueries.GetPlanHandler,
+	listHandler *planQueries.ListPlansHandler,
+	getByTitleHandler *planQueries.GetPlanByTitleHandler,
+	updateHandler *planCommands.UpdatePlanHandler,
+	restoreHandler *planCommands.RestorePlanHandler,
 	logger *slog.Logger,
 ) *HTTPHandler {
 	return &HTTPHandler{
@@ -89,7 +90,7 @@ func (h *HTTPHandler) CreatePlan(c fiber.Ctx) error {
 		slog.Int64("price", req.PriceAmount),
 	)
 
-	cmd := application.CreatePlanCommand{
+	cmd := planCommands.CreatePlanCommand{
 		Title:            req.Title,
 		Type:             req.Type,
 		PriceAmount:      req.PriceAmount,
@@ -147,11 +148,11 @@ func (h *HTTPHandler) ListPlans(c fiber.Ctx) error {
 	)
 
 	// Build command: only set Role if the query parameter is non-empty
-	var cmd application.ListPlansCommand
+	var cmd planQueries.ListPlansQuery
 	if role != "" {
-		cmd = application.ListPlansCommand{Role: []string{role}}
+		cmd = planQueries.ListPlansQuery{Role: []string{role}}
 	} else {
-		cmd = application.ListPlansCommand{Role: []string{}}
+		cmd = planQueries.ListPlansQuery{Role: []string{}}
 	}
 
 	plans, err := h.listHandler.Handle(ctx, cmd)
@@ -214,7 +215,7 @@ func (h *HTTPHandler) GetPlan(c fiber.Ctx) error {
 	planID := int64(id)
 	reqLogger.Info("getting plan", slog.Int64("plan_id", planID))
 
-	cmd := application.GetPlanCommand{ID: planID}
+	cmd := planQueries.GetPlanQuery{ID: planID}
 	plan, err := h.getHandler.Handle(ctx, cmd)
 	if err != nil {
 		reqLogger.Warn("get plan failed",
@@ -266,7 +267,7 @@ func (h *HTTPHandler) GetPlanByTitle(c fiber.Ctx) error {
 
 	reqLogger.Info("getting plan by title", slog.String("title", title))
 
-	cmd := application.GetPlanByTitleCommand{Title: title}
+	cmd := planQueries.GetPlanByTitleQuery{Title: title}
 	plan, err := h.getByTitleHandler.Handle(ctx, cmd)
 	if err != nil {
 		reqLogger.Warn("get plan by title failed",
@@ -335,7 +336,7 @@ func (h *HTTPHandler) UpdatePlan(c fiber.Ctx) error {
 		slog.Int64("price", req.PriceAmount),
 	)
 
-	cmd := application.UpdatePlanCommand{
+	cmd := planCommands.UpdatePlanCommand{
 		ID:               planID,
 		Title:            req.Title,
 		Type:             req.Type,
@@ -414,7 +415,7 @@ func (h *HTTPHandler) DeactivatePlan(c fiber.Ctx) error {
 		slog.String("reason", req.Reason),
 	)
 
-	cmd := application.DeactivatePlanCommand{
+	cmd := planCommands.DeactivatePlanCommand{
 		ID:        planID,
 		Reason:    req.Reason,
 		UpdatedBy: adminID,
@@ -475,7 +476,7 @@ func (h *HTTPHandler) RestorePlan(c fiber.Ctx) error {
 
 	reqLogger.Info("restoring plan", slog.Int64("plan_id", planID))
 
-	cmd := application.RestorePlanCommand{
+	cmd := planCommands.RestorePlanCommand{
 		ID:        planID,
 		UpdatedBy: adminID,
 	}

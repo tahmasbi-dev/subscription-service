@@ -3,14 +3,13 @@ package fxmodule
 import (
 	"context"
 	"log/slog"
+	"subscription-service/internal/subscription/application/commands"
 	"time"
 
 	"go.uber.org/fx"
-
-	"subscription-service/internal/subscription/application"
 )
 
-func RunCancelPending(lc fx.Lifecycle, handler *application.CancelPendingSubscriptionsHandler, logger *slog.Logger) {
+func RunCancelPending(lc fx.Lifecycle, handler *commands.CancelPendingSubscriptionsHandler, logger *slog.Logger) {
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			go func() {
@@ -32,7 +31,7 @@ func RunCancelPending(lc fx.Lifecycle, handler *application.CancelPendingSubscri
 	})
 }
 
-func RunExpirationNotifications(lc fx.Lifecycle, handler *application.ExpirationNotificationHandler, logger *slog.Logger) {
+func RunExpirationNotifications(lc fx.Lifecycle, handler *commands.ExpirationNotificationHandler, logger *slog.Logger) {
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			go func() {
@@ -62,7 +61,7 @@ func RunExpirationNotifications(lc fx.Lifecycle, handler *application.Expiration
 	})
 }
 
-func RunAutoRenew(lc fx.Lifecycle, handler *application.AutoRenewHandler, logger *slog.Logger) {
+func RunAutoRenew(lc fx.Lifecycle, handler *commands.AutoRenewHandler, logger *slog.Logger) {
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			go func() {

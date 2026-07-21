@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"strings"
+	planCommands "subscription-service/internal/plan/application/commands"
+	planQueries "subscription-service/internal/plan/application/queries"
 	appError "subscription-service/pkg/errors"
 	"testing"
 	"time"
@@ -20,7 +22,6 @@ import (
 	"subscription-service/internal/common/database"
 	"subscription-service/internal/common/outbox"
 	"subscription-service/internal/infrastructure/postgres"
-	planApp "subscription-service/internal/plan/application"
 	planInfra "subscription-service/internal/plan/infrastructure"
 	planInterfaces "subscription-service/internal/plan/interfaces"
 	"subscription-service/internal/router"
@@ -56,13 +57,13 @@ func newTestApp(t *testing.T) *testApp {
 	outboxAdapter := planInfra.NewOutboxAdapter(outboxRepo)
 
 	// 4. Build application handlers.
-	createHandler := planApp.NewCreatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
-	updateHandler := planApp.NewUpdatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
-	deactivateHandler := planApp.NewDeactivatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
-	getHandler := planApp.NewGetPlanHandler(repo, discardLogger)
-	listHandler := planApp.NewListPlansHandler(repo, discardLogger)
-	getByTitleHandler := planApp.NewGetPlanByTitleHandler(repo, discardLogger)
-	restoreHandler := planApp.NewRestorePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
+	createHandler := planCommands.NewCreatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
+	updateHandler := planCommands.NewUpdatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
+	deactivateHandler := planCommands.NewDeactivatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
+	getHandler := planQueries.NewGetPlanHandler(repo, discardLogger)
+	listHandler := planQueries.NewListPlansHandler(repo, discardLogger)
+	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(repo, discardLogger)
+	restoreHandler := planCommands.NewRestorePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
 
 	httpHandler := planInterfaces.NewHTTPHandler(
 		createHandler,
@@ -142,7 +143,7 @@ func TestPlanE2E_CreatePlan(t *testing.T) {
 		require.NoError(t, err)
 
 		data := response["data"].(map[string]interface{})
-		assert.Equal(t, "E2E Plan", data["title"])
+		assert.Equal(t, "e2e plan", data["title"])
 		assert.Equal(t, float64(10000), data["price_amount"])
 		assert.Equal(t, "IRR", data["currency"])
 		assert.Equal(t, true, data["is_active"])
@@ -158,7 +159,7 @@ func TestPlanE2E_CreatePlan(t *testing.T) {
 		var title string
 		err = ta.pool.QueryRow(ctx, "SELECT title FROM plan WHERE id=$1 AND deleted_at IS NULL", planID).Scan(&title)
 		require.NoError(t, err)
-		assert.Equal(t, "E2E Plan", title)
+		assert.Equal(t, "e2e plan", title)
 	})
 
 	t.Run("duplicate title returns 409", func(t *testing.T) {
@@ -243,7 +244,7 @@ func TestPlanE2E_GetPlan(t *testing.T) {
 
 		data := response["data"].(map[string]interface{})
 		assert.Equal(t, planID, int64(data["id"].(float64)))
-		assert.Equal(t, "Get Me", data["title"])
+		assert.Equal(t, "get me", data["title"])
 	})
 
 	t.Run("not found returns 404", func(t *testing.T) {

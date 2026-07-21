@@ -135,11 +135,11 @@ func (p *Publisher) processMessage(ctx context.Context, msg *OutboxMessage) {
 	}
 	defer tx.Rollback(ctx)
 
-	if err := p.repo.MarkPublished(ctx, tx, msg.ID); err != nil {
+	if err = p.repo.MarkPublished(ctx, tx, msg.ID); err != nil {
 		p.logger.Error("failed to mark published", "error", err)
 		return
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err = tx.Commit(ctx); err != nil {
 		p.logger.Error("failed to commit transaction", "error", err)
 		return
 	}

@@ -3,9 +3,8 @@ package fxmodule
 import (
 	"context"
 	"log/slog"
-
-	"subscription-service/internal/infrastructure/kafka"
-	"subscription-service/internal/subscription/application"
+	"subscription-service/internal/subscription/application/commands"
+	"subscription-service/internal/subscription/infrastructure/kafka"
 
 	"go.uber.org/fx"
 )
@@ -16,7 +15,7 @@ type PaymentConsumerParams struct {
 	Lifecycle      fx.Lifecycle
 	Logger         *slog.Logger
 	Config         *Config
-	ConfirmHandler *application.ConfirmPaymentHandler
+	ConfirmHandler *commands.ConfirmPaymentHandler
 }
 
 func ProvidePaymentConsumer(params PaymentConsumerParams) *kafka.PaymentConsumer {

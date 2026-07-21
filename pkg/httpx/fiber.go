@@ -20,14 +20,3 @@ func Error(c fiber.Ctx, status int, code string, message string) error {
 		Message: message,
 	})
 }
-
-// NoContent sends a 204 No Content response.
-func NoContent(c fiber.Ctx) error {
-	return c.SendStatus(fiber.StatusNoContent)
-}
-
-// Created sends a 201 Created response with the resource location header.
-func Created(c fiber.Ctx, location string, data interface{}) error {
-	c.Set("Location", location)
-	return Success(c, fiber.StatusCreated, data)
-}
