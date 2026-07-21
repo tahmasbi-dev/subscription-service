@@ -3,13 +3,18 @@ package infrastructure
 import (
 	"context"
 	"fmt"
+	subdomain "subscription-service/internal/subscription/domain"
 
-	"subscription-service/internal/plan/domain"
+	plandomain "subscription-service/internal/plan/domain"
 )
 
 // PlanReaderAdapter implements application.PlanReader using the plan repository.
 type PlanReaderAdapter struct {
-	planRepo domain.Repository // This is the plan domain repository
+	planRepo plandomain.Repository // This is the plan domain repository
+}
+
+func NewPlanReaderAdapter(planRepo plandomain.Repository) *PlanReaderAdapter {
+	return &PlanReaderAdapter{planRepo: planRepo}
 }
 
 func (a *PlanReaderAdapter) GetByID(ctx context.Context, id int64) (*PlanView, error) {
@@ -29,10 +34,6 @@ func (a *PlanReaderAdapter) GetByID(ctx context.Context, id int64) (*PlanView, e
 		Description:      plan.Description,
 		IsActive:         plan.IsActive,
 	}, nil
-}
-
-func NewPlanReaderAdapter(planRepo domain.Repository) *PlanReaderAdapter {
-	return &PlanReaderAdapter{planRepo: planRepo}
 }
 
 func (a *PlanReaderAdapter) ListByRoles(ctx context.Context, roles []string) ([]*PlanView, error) {
@@ -72,4 +73,15 @@ type PlanView struct {
 	AutoRenewDefault bool
 	Description      string
 	IsActive         bool
+}
+
+func (p *PlanView) GetDurationForPlan() subdomain.Duration {
+	switch p.Type {
+	case "monthly":
+		return subdomain.Duration{Days: 30}
+	case "yearly":
+		return subdomain.Duration{Days: 365}
+	default:
+		return subdomain.Duration{Days: 0}
+	}
 }

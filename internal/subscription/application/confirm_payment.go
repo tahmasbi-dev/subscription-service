@@ -7,7 +7,6 @@ import (
 	"subscription-service/internal/subscription/infrastructure"
 	"time"
 
-	planDomain "subscription-service/internal/plan/domain"
 	"subscription-service/internal/subscription/domain"
 
 	"github.com/jackc/pgx/v5"
@@ -65,7 +64,7 @@ func (h *ConfirmPaymentHandler) Handle(ctx context.Context, cmd ConfirmPaymentCo
 		if err != nil || plan == nil {
 			return domain.ErrPlanNotFound
 		}
-		duration = domain.NewDurationFromPlanType(planDomain.PlanType(plan.Type))
+		duration = plan.GetDurationForPlan()
 		if err = sub.Activate(duration, cmd.Amount); err != nil {
 			return err
 		}
@@ -80,7 +79,7 @@ func (h *ConfirmPaymentHandler) Handle(ctx context.Context, cmd ConfirmPaymentCo
 		if sub.IsEligibleForRenewalDiscount(time.Now()) {
 			discount = plan.RenewalDiscount
 		}
-		duration = domain.NewDurationFromPlanType(planDomain.PlanType(plan.Type))
+		duration = plan.GetDurationForPlan()
 		if err = sub.Renew(duration, cmd.Amount, discount); err != nil {
 			return err
 		}

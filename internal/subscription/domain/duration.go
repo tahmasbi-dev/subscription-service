@@ -2,7 +2,6 @@ package domain
 
 import (
 	"fmt"
-	planDomain "subscription-service/internal/plan/domain"
 )
 
 type Duration struct {
@@ -14,17 +13,6 @@ func NewDuration(days int) (Duration, error) {
 		return Duration{}, ErrInvalidDuration
 	}
 	return Duration{Days: days}, nil
-}
-
-func NewDurationFromPlanType(planType planDomain.PlanType) Duration {
-	switch planType {
-	case planDomain.PlanTypeMonthly:
-		return Duration{Days: 30}
-	case planDomain.PlanTypeYearly:
-		return Duration{Days: 365}
-	default:
-		return Duration{Days: 0}
-	}
 }
 
 func (d Duration) IsZero() bool {

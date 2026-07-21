@@ -66,7 +66,7 @@ func (h *AdminCreateSubscriptionHandler) Handle(ctx context.Context, cmd AdminCr
 	}
 
 	// Calculate duration.
-	duration := subDomain.NewDurationFromPlanType(planDomain.PlanType(plan.Type))
+	duration := plan.GetDurationForPlan()
 
 	// Determine payment amount and discount.
 	paymentAmount := cmd.PaymentAmount

@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	planDomain "subscription-service/internal/plan/domain"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/internal/subscription/infrastructure"
@@ -56,7 +55,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		sub.SetID("sub-uuid")
 		sub.SetPaymentTransactionID("tx-456")
 		// Activate manually via domain method.
-		duration := domain.NewDurationFromPlanType(planDomain.PlanType(validPlanView.Type))
+		duration := validPlanView.GetDurationForPlan()
 		err = sub.Activate(duration, 10000)
 		require.NoError(t, err)
 		// Set the EndDate to be within discount window for most tests.
