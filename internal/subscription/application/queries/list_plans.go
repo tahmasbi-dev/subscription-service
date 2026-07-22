@@ -2,18 +2,21 @@ package queries
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 	"subscription-service/pkg/logger"
 )
 
 type ListPlansHandler struct {
 	planReader application.PlanReader
+	cache      cache.Cache
 	logger     *slog.Logger
 }
 
-func NewListPlansHandler(planReader application.PlanReader, logger *slog.Logger) *ListPlansHandler {
-	return &ListPlansHandler{planReader: planReader, logger: logger}
+func NewListPlansHandler(planReader application.PlanReader, cache cache.Cache, logger *slog.Logger) *ListPlansHandler {
+	return &ListPlansHandler{planReader: planReader, cache: cache, logger: logger}
 }
 
 func (h *ListPlansHandler) Handle(ctx context.Context, query ListPlansQuery) ([]*application.PlanListItemResponse, error) {
@@ -32,6 +35,16 @@ func (h *ListPlansHandler) Handle(ctx context.Context, query ListPlansQuery) ([]
 	if len(query.Role) == 0 {
 		log.Info("no roles provided, returning empty list")
 		return nil, nil
+	}
+
+	// Try cache
+	key := cache.BuildPlanListKey(query.Role)
+	cached, err := h.cache.Get(ctx, key)
+	if err == nil && cached != "" {
+		var plans []*application.PlanListItemResponse
+		if err := json.Unmarshal([]byte(cached), &plans); err == nil {
+			return plans, nil
+		}
 	}
 
 	log.Debug("filtering plans by roles", slog.Any("roles", query.Role))
@@ -54,6 +67,9 @@ func (h *ListPlansHandler) Handle(ctx context.Context, query ListPlansQuery) ([]
 	for i, p := range plans {
 		resp[i] = application.ToPlanResponse(p)
 	}
+
+	// cache
+	_ = h.cache.Set(ctx, key, resp, cache.TTLPlanList)
 
 	return resp, nil
 }

@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 )
@@ -20,6 +22,7 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
@@ -38,7 +41,7 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 		return sub
 	}
 
-	t.Run("success – disables auto-renew", func(t *testing.T) {
+	t.Run("success – disables auto-renew and invalidates cache", func(t *testing.T) {
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -72,7 +75,65 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
-		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		// Cache invalidation expectations.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildUserStatusKey(cmd.UserID)).
+			Return(nil)
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, key string) error {
+				assert.Contains(t, key, cache.KeyPrefixAdminGet)
+				return nil
+			})
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+			Return(nil)
+
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
+		resp, err := handler.Handle(ctx, cmd)
+
+		require.NoError(t, err)
+		assert.NotNil(t, resp)
+		assert.Equal(t, sub.ID, resp.ID)
+		assert.False(t, resp.AutoRenewEnabled)
+	})
+
+	t.Run("success – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+
+		sub := createActiveSub()
+
+		mockRepo.EXPECT().
+			GetActiveByUserID(ctx, cmd.UserID).
+			Return(sub, nil)
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		mockRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			Return(sub, nil)
+
+		mockEventPub.EXPECT().
+			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation fails – allow with AnyTimes.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
@@ -90,7 +151,7 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 			GetActiveByUserID(ctx, cmd.UserID).
 			Return(nil, nil)
 
-		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.ErrorIs(t, err, domain.ErrNoActiveSubscription)
@@ -107,7 +168,7 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 			GetActiveByUserID(ctx, cmd.UserID).
 			Return(nil, dbErr)
 
-		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.ErrorIs(t, err, dbErr)
@@ -120,13 +181,13 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
 
 		sub := createActiveSub()
-		sub.AutoRenewEnabled = false // already disabled
+		sub.AutoRenewEnabled = false
 
 		mockRepo.EXPECT().
 			GetActiveByUserID(ctx, cmd.UserID).
 			Return(sub, nil)
 
-		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.ErrorIs(t, err, domain.ErrAutoRenewAlreadyDisabled)
@@ -148,7 +209,7 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(nil, errors.New("connection failed"))
 
-		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
@@ -178,7 +239,7 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
@@ -212,7 +273,7 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
@@ -247,7 +308,7 @@ func TestCancelAutoRenewHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(errors.New("commit failed"))
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCancelAutoRenewHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)

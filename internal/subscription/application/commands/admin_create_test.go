@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/internal/subscription/infrastructure"
@@ -22,10 +24,10 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
-	// Helper: create a valid PlanView.
 	validPlanView := &infrastructure.PlanView{
 		ID:               1,
 		Title:            "Premium Plan",
@@ -39,24 +41,16 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 		IsActive:         true,
 	}
 
-	// Helper: create a valid command.
 	validCmd := AdminCreateSubscriptionCommand{
 		AdminID:         "admin-123",
 		UserID:          "user-456",
 		PlanID:          1,
 		AutoRenew:       true,
-		PaymentAmount:   0, // will use plan price
+		PaymentAmount:   0,
 		DiscountApplied: 0,
-		StartDate:       time.Time{}, // zero → defaults
+		StartDate:       time.Time{},
 		EndDate:         time.Time{},
 	}
-
-	// Helper: create a domain subscription (mock return).
-	//createDomainSub := func() *domain.Subscription {
-	//	sub, _ := domain.NewSubscription("user-456", 1, true)
-	//	sub.SetID("uuid-123")
-	//	return sub
-	//}
 
 	t.Run("success with defaults", func(t *testing.T) {
 		mockPlanReader := mocks.NewMockPlanReader(ctrl)
@@ -65,7 +59,6 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
 		mockTx := mocks.NewMockTx(ctrl)
 
-		// Expectations
 		mockPlanReader.EXPECT().
 			GetByID(ctx, validCmd.PlanID).
 			Return(validPlanView, nil)
@@ -74,15 +67,13 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(mockTx, nil)
 
-		// Save will be called with a subscription; we need to capture it.
 		mockSubRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, sub *domain.Subscription) (*domain.Subscription, error) {
-				// Ensure fields are set correctly.
 				assert.Equal(t, "user-456", sub.UserID)
 				assert.Equal(t, int64(1), sub.PlanID)
 				assert.Equal(t, domain.StatusActive, sub.Status)
-				assert.Equal(t, int64(10000), sub.PaymentAmount) // plan price
+				assert.Equal(t, int64(10000), sub.PaymentAmount)
 				assert.Equal(t, 0, sub.DiscountApplied)
 				assert.True(t, sub.AutoRenewEnabled)
 				assert.NotZero(t, sub.StartDate)
@@ -102,11 +93,26 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
+		// Cache invalidation expectations.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildUserStatusKey(validCmd.UserID)).
+			Return(nil)
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, key string) error {
+				assert.Contains(t, key, cache.KeyPrefixAdminGet)
+				return nil
+			})
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+			Return(nil)
+
 		handler := NewAdminCreateSubscriptionHandler(
 			mockPlanReader,
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -156,11 +162,25 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildUserStatusKey(cmd.UserID)).
+			Return(nil)
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, key string) error {
+				assert.Contains(t, key, cache.KeyPrefixAdminGet)
+				return nil
+			})
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+			Return(nil)
+
 		handler := NewAdminCreateSubscriptionHandler(
 			mockPlanReader,
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -168,6 +188,58 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, result)
 		assert.Equal(t, "uuid-456", result.ID)
+	})
+
+	t.Run("success – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		mockPlanReader := mocks.NewMockPlanReader(ctrl)
+		mockSubRepo := mocks.NewMockRepository(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+
+		mockPlanReader.EXPECT().
+			GetByID(ctx, validCmd.PlanID).
+			Return(validPlanView, nil)
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		mockSubRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ pgx.Tx, sub *domain.Subscription) (*domain.Subscription, error) {
+				sub.SetID("uuid-123")
+				return sub, nil
+			})
+
+		mockEventPub.EXPECT().
+			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation errors – we allow with AnyTimes.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+
+		handler := NewAdminCreateSubscriptionHandler(
+			mockPlanReader,
+			mockSubRepo,
+			mockEventPub,
+			mockTxStarter,
+			mockCache,
+			testLogger,
+		)
+
+		result, err := handler.Handle(ctx, validCmd)
+		require.NoError(t, err)
+		assert.NotNil(t, result)
+		assert.Equal(t, "uuid-123", result.ID)
 	})
 
 	t.Run("error: plan not found", func(t *testing.T) {
@@ -185,6 +257,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -210,6 +283,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -235,6 +309,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -260,6 +335,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -269,7 +345,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 
 	t.Run("error: domain activation fails (invalid end date)", func(t *testing.T) {
 		cmd := validCmd
-		cmd.EndDate = time.Now().Add(-1 * time.Hour) // invalid: end date before start
+		cmd.EndDate = time.Now().Add(-1 * time.Hour)
 
 		mockPlanReader := mocks.NewMockPlanReader(ctrl)
 		mockSubRepo := mocks.NewMockRepository(ctrl)
@@ -285,6 +361,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -312,6 +389,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -346,6 +424,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -387,6 +466,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 
@@ -429,6 +509,7 @@ func TestAdminCreateSubscriptionHandler_Handle(t *testing.T) {
 			mockSubRepo,
 			mockEventPub,
 			mockTxStarter,
+			mockCache,
 			testLogger,
 		)
 

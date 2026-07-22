@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 	"time"
 
@@ -17,6 +18,7 @@ type ExpirationNotificationHandler struct {
 	planReader application.PlanReader
 	eventPub   application.EventPublisher
 	txStarter  application.TransactionStarter
+	cache      cache.Cache
 	logger     *slog.Logger
 }
 
@@ -25,6 +27,7 @@ func NewExpirationNotificationHandler(
 	planReader application.PlanReader,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *ExpirationNotificationHandler {
 	return &ExpirationNotificationHandler{
@@ -32,6 +35,7 @@ func NewExpirationNotificationHandler(
 		planReader: planReader,
 		eventPub:   eventPub,
 		txStarter:  txStarter,
+		cache:      cache,
 		logger:     logger,
 	}
 }
@@ -123,5 +127,8 @@ func (h *ExpirationNotificationHandler) saveSubscriptionWithEvents(ctx context.C
 			return err
 		}
 	}
+	
+	application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
+
 	return tx.Commit(ctx)
 }

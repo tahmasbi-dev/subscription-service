@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 )
@@ -21,6 +23,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
@@ -42,7 +45,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 		Days:           5,
 	}
 
-	t.Run("success", func(t *testing.T) {
+	t.Run("success – extends subscription and invalidates cache", func(t *testing.T) {
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -60,7 +63,6 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(mockTx, nil)
 
-		// Save: expect the subscription to be saved with updated EndDate.
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
@@ -68,7 +70,6 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 				return s, nil
 			})
 
-		// After Save, the handler pulls events. We'll return one event.
 		mockEventPub.EXPECT().
 			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, events ...domain.DomainEvent) error {
@@ -80,7 +81,68 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		// Cache invalidation expectations.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildUserStatusKey(sub.UserID)).
+			Return(nil)
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, key string) error {
+				assert.Contains(t, key, cache.KeyPrefixAdminGet)
+				return nil
+			})
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+			Return(nil)
+
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
+		result, err := handler.Handle(ctx, validCmd)
+
+		require.NoError(t, err)
+		assert.Equal(t, expectedNewEnd, result.EndDate)
+	})
+
+	t.Run("success – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+
+		sub := createActiveSub()
+		originalEnd := sub.EndDate
+		expectedNewEnd := originalEnd.AddDate(0, 0, validCmd.Days)
+
+		mockRepo.EXPECT().
+			GetByID(ctx, validCmd.SubscriptionID).
+			Return(sub, nil)
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		mockRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
+				assert.Equal(t, expectedNewEnd, s.EndDate)
+				return s, nil
+			})
+
+		mockEventPub.EXPECT().
+			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation errors – we allow with AnyTimes.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		result, err := handler.Handle(ctx, validCmd)
 
 		require.NoError(t, err)
@@ -96,7 +158,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, validCmd.SubscriptionID).
 			Return(nil, domain.ErrSubscriptionNotFound)
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.ErrorIs(t, err, domain.ErrSubscriptionNotFound)
@@ -112,7 +174,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, validCmd.SubscriptionID).
 			Return(nil, dbErr)
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.ErrorIs(t, err, dbErr)
@@ -124,13 +186,13 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
 
 		sub := createActiveSub()
-		sub.Status = domain.StatusExpired // not active
+		sub.Status = domain.StatusExpired
 
 		mockRepo.EXPECT().
 			GetByID(ctx, validCmd.SubscriptionID).
 			Return(sub, nil)
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.ErrorIs(t, err, domain.ErrSubscriptionNotActive)
@@ -143,13 +205,13 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 
 		sub := createActiveSub()
 		cmd := validCmd
-		cmd.Days = -5 // invalid days
+		cmd.Days = -5
 
 		mockRepo.EXPECT().
 			GetByID(ctx, cmd.SubscriptionID).
 			Return(sub, nil)
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
@@ -171,7 +233,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(nil, errors.New("connection failed"))
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.Error(t, err)
@@ -200,7 +262,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.Error(t, err)
@@ -225,9 +287,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
-				return s, nil
-			})
+			Return(sub, nil)
 
 		mockEventPub.EXPECT().
 			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
@@ -235,7 +295,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.Error(t, err)
@@ -260,9 +320,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
-				return s, nil
-			})
+			Return(sub, nil)
 
 		mockEventPub.EXPECT().
 			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
@@ -271,7 +329,7 @@ func TestAdminExtendSubscriptionHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(errors.New("commit failed"))
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminExtendSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.Error(t, err)

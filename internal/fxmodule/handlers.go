@@ -2,6 +2,7 @@ package fxmodule
 
 import (
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/common/database"
 	planCommands "subscription-service/internal/plan/application/commands"
 	planQueries "subscription-service/internal/plan/application/queries"
@@ -26,6 +27,7 @@ type HandlersParams struct {
 	SubOutbox     *subInfra.OutboxAdapter
 	PaymentClient subApplication.PaymentGateway
 	PoolTxStarter *database.PoolTxStarter
+	Cache         cache.Cache
 }
 
 // HandlersResult defines the outputs of the handlers module.
@@ -69,6 +71,7 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 		planReaderAdapter,
 		params.PoolTxStarter,
 		params.SubOutbox,
+		params.Cache,
 		params.Log,
 	)
 
@@ -76,55 +79,61 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 		params.SubRepo,
 		params.SubOutbox,
 		params.PoolTxStarter,
+		params.Cache,
 		params.Log,
 	)
 
 	// In ProvideHandlers or a separate provider function
-	autoRenewalProvider := subCommands.NewAutoRenewHandler(params.SubRepo, planReaderAdapter, params.PaymentClient, params.SubOutbox, params.PoolTxStarter, params.Log)
+	autoRenewalProvider := subCommands.NewAutoRenewHandler(params.SubRepo, planReaderAdapter, params.PaymentClient, params.SubOutbox, params.PoolTxStarter, params.Cache, params.Log)
 	expirationHandler := subCommands.NewExpirationNotificationHandler(
 		params.SubRepo,
 		planReaderAdapter,
 		params.SubOutbox,
 		params.PoolTxStarter,
+		params.Cache,
 		params.Log,
 	)
 
 	// subscription handlers
-	listPlansHandler := subQueries.NewListPlansHandler(planReaderAdapter, params.Log)
+	listPlansHandler := subQueries.NewListPlansHandler(planReaderAdapter, params.Cache, params.Log)
 	getStatusHandler := subQueries.NewGetSubscriptionStatusHandler(
 		params.SubRepo,
 		planReaderAdapter,
+		params.Cache,
 		params.Log,
 	)
-	purchaseHandler := subCommands.NewPurchaseSubscriptionHandler(planReaderAdapter, params.SubRepo, params.PoolTxStarter, params.PaymentClient, params.SubOutbox, params.Log)
+	purchaseHandler := subCommands.NewPurchaseSubscriptionHandler(planReaderAdapter, params.SubRepo, params.PoolTxStarter, params.PaymentClient, params.SubOutbox, params.Cache, params.Log)
 	renewHandler := subCommands.NewRenewSubscriptionHandler(
 		planReaderAdapter,
 		params.SubRepo,
 		params.PoolTxStarter,
 		params.PaymentClient,
 		params.SubOutbox,
+		params.Cache,
 		params.Log,
 	)
 	cancelAutoRenewHandler := subCommands.NewCancelAutoRenewHandler(
 		params.SubRepo,
 		params.SubOutbox,
 		params.PoolTxStarter,
+		params.Cache,
 		params.Log,
 	)
 	enableAutoRenewHandler := subCommands.NewEnableAutoRenewHandler(
 		params.SubRepo,
 		params.SubOutbox,
 		params.PoolTxStarter,
+		params.Cache,
 		params.Log,
 	)
 
 	// admin handlers
-	adminCreateHandler := subCommands.NewAdminCreateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
-	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log)
-	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(params.SubRepo, params.Log)
-	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log, params.SubOutbox, params.PoolTxStarter)
-	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
-	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Log)
+	adminCreateHandler := subCommands.NewAdminCreateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Cache, params.Log)
+	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(planReaderAdapter, params.Cache, params.SubRepo, params.Log)
+	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(params.SubRepo, params.Cache, params.Log)
+	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReaderAdapter, params.SubRepo, params.Log, params.SubOutbox, params.PoolTxStarter, params.Cache)
+	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Cache, params.Log)
+	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(params.SubRepo, params.SubOutbox, params.PoolTxStarter, params.Cache, params.Log)
 
 	subHTTP := subInterfaces.NewHTTPHandler(
 		listPlansHandler,

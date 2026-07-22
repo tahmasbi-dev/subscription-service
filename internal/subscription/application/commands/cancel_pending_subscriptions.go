@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 	"time"
 
@@ -16,6 +17,7 @@ type CancelPendingSubscriptionsHandler struct {
 	repo      domain.Repository
 	eventPub  application.EventPublisher
 	txStarter application.TransactionStarter
+	cache     cache.Cache
 	logger    *slog.Logger
 }
 
@@ -23,12 +25,14 @@ func NewCancelPendingSubscriptionsHandler(
 	repo domain.Repository,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *CancelPendingSubscriptionsHandler {
 	return &CancelPendingSubscriptionsHandler{
 		repo:      repo,
 		eventPub:  eventPub,
 		txStarter: txStarter,
+		cache:     cache,
 		logger:    logger,
 	}
 }
@@ -59,6 +63,7 @@ func (h *CancelPendingSubscriptionsHandler) Run(ctx context.Context) error {
 			log.Error("failed to save cancelled pending", "sub_id", sub.ID, "error", err)
 		}
 	}
+
 	return nil
 }
 
@@ -79,5 +84,8 @@ func (h *CancelPendingSubscriptionsHandler) saveWithEvents(ctx context.Context, 
 			return err
 		}
 	}
+
+	application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
+
 	return tx.Commit(ctx)
 }

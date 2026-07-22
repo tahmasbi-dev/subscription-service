@@ -2,8 +2,10 @@ package queries
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	planDomain "subscription-service/internal/plan/domain"
 	"subscription-service/internal/subscription/application"
 	"time"
@@ -16,17 +18,20 @@ import (
 type GetSubscriptionStatusHandler struct {
 	subRepo    domain.Repository
 	planReader application.PlanReader
+	cache      cache.Cache
 	logger     *slog.Logger
 }
 
 func NewGetSubscriptionStatusHandler(
 	subRepo domain.Repository,
 	planReader application.PlanReader,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *GetSubscriptionStatusHandler {
 	return &GetSubscriptionStatusHandler{
 		subRepo:    subRepo,
 		planReader: planReader,
+		cache:      cache,
 		logger:     logger,
 	}
 }
@@ -40,6 +45,16 @@ func (h *GetSubscriptionStatusHandler) Handle(ctx context.Context, query GetUser
 	})
 
 	log.Info("fetching subscription status")
+
+	// Try cache
+	key := cache.BuildUserStatusKey(query.UserID)
+	cached, err := h.cache.Get(ctx, key)
+	if err == nil && cached != "" {
+		var resp application.SubscriptionStatusResponse
+		if cErr := json.Unmarshal([]byte(cached), &resp); cErr == nil {
+			return &resp, nil
+		}
+	}
 
 	// Get the most recent subscription (active or not)
 	sub, err := h.subRepo.GetLatestByUserID(ctx, query.UserID)
@@ -113,6 +128,9 @@ func (h *GetSubscriptionStatusHandler) Handle(ctx context.Context, query GetUser
 	} else {
 		view.PlanTitle = ""
 	}
+
+	// Cache (TTL 5 min = 300s)
+	_ = h.cache.Set(ctx, key, view, cache.TTLStatus)
 
 	log.Info("subscription status fetched",
 		slog.String("status", sub.Status.String()),

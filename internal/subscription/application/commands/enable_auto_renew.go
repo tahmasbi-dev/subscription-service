@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,7 @@ type EnableAutoRenewHandler struct {
 	repo      domain.Repository
 	eventPub  application.EventPublisher
 	txStarter application.TransactionStarter
+	cache     cache.Cache
 	logger    *slog.Logger
 }
 
@@ -23,12 +25,14 @@ func NewEnableAutoRenewHandler(
 	repo domain.Repository,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *EnableAutoRenewHandler {
 	return &EnableAutoRenewHandler{
 		repo:      repo,
 		eventPub:  eventPub,
 		txStarter: txStarter,
+		cache:     cache,
 		logger:    logger,
 	}
 }
@@ -99,6 +103,8 @@ func (h *EnableAutoRenewHandler) Handle(ctx context.Context, cmd EnableAutoRenew
 		return nil, fmt.Errorf("failed to commit tx: %w", err)
 	}
 
+	application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
+	
 	log.Info("auto-renew enabled successfully", slog.String("sub_id", saved.ID))
 
 	return application.ToAdminSubscriptionResponse(saved), nil

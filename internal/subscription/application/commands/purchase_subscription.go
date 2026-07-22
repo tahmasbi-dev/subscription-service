@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 
 	planDomain "subscription-service/internal/plan/domain"
@@ -31,6 +32,7 @@ type PurchaseSubscriptionHandler struct {
 	txStarter  application.TransactionStarter
 	payment    application.PaymentGateway
 	eventPub   application.EventPublisher
+	cache      cache.Cache
 	logger     *slog.Logger
 }
 
@@ -40,6 +42,7 @@ func NewPurchaseSubscriptionHandler(
 	txStarter application.TransactionStarter,
 	payment application.PaymentGateway,
 	eventPub application.EventPublisher,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *PurchaseSubscriptionHandler {
 	return &PurchaseSubscriptionHandler{
@@ -48,6 +51,7 @@ func NewPurchaseSubscriptionHandler(
 		txStarter:  txStarter,
 		payment:    payment,
 		eventPub:   eventPub,
+		cache:      cache,
 		logger:     logger,
 	}
 }
@@ -147,6 +151,10 @@ func (h *PurchaseSubscriptionHandler) Handle(ctx context.Context, cmd PurchaseSu
 		TransactionID: txID,
 		RedirectURL:   redirectURL,
 	}
+
+	// invalidate cache for this user
+	application.InvalidateSubscriptionCache(ctx, h.cache, cmd.UserID, saved.ID)
+
 	return resp, nil
 }
 

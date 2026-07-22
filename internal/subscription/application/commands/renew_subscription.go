@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 	"time"
 
@@ -21,6 +22,7 @@ type RenewSubscriptionHandler struct {
 	txStarter  application.TransactionStarter
 	payment    application.PaymentGateway
 	eventPub   application.EventPublisher
+	cache      cache.Cache
 	logger     *slog.Logger
 }
 
@@ -30,6 +32,7 @@ func NewRenewSubscriptionHandler(
 	txStarter application.TransactionStarter,
 	payment application.PaymentGateway,
 	eventPub application.EventPublisher,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *RenewSubscriptionHandler {
 	return &RenewSubscriptionHandler{
@@ -38,6 +41,7 @@ func NewRenewSubscriptionHandler(
 		txStarter:  txStarter,
 		payment:    payment,
 		eventPub:   eventPub,
+		cache:      cache,
 		logger:     logger,
 	}
 }
@@ -157,6 +161,8 @@ func (h *RenewSubscriptionHandler) Handle(ctx context.Context, cmd RenewSubscrip
 		return nil, err
 	}
 
+	application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
+	
 	log.Info("renewal initiated successfully", "subscription_id", saved.ID, "tx_id", txID)
 	resp := &application.PurchaseResponse{
 		TransactionID: txID,

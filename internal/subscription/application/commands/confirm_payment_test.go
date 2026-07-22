@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/internal/subscription/infrastructure"
@@ -22,6 +24,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
@@ -70,7 +73,20 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		Amount:         10000,
 	}
 
-	t.Run("success – activate pending subscription", func(t *testing.T) {
+	// Helper to set cache invalidation expectations for a subscription.
+	setCacheInvalidationExpectations := func(userID, subID string) {
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildUserStatusKey(userID)).
+			Return(nil)
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildAdminGetKey(subID)).
+			Return(nil)
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+			Return(nil)
+	}
+
+	t.Run("success – activate pending subscription and invalidates cache", func(t *testing.T) {
 		mockSubRepo := mocks.NewMockRepository(ctrl)
 		mockPlanReader := mocks.NewMockPlanReader(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -112,11 +128,14 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
+		setCacheInvalidationExpectations(sub.UserID, sub.ID)
+
 		handler := NewConfirmPaymentHandler(
 			mockSubRepo,
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -124,7 +143,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("success – renew active subscription with discount", func(t *testing.T) {
+	t.Run("success – renew active subscription with discount and invalidates cache", func(t *testing.T) {
 		mockSubRepo := mocks.NewMockRepository(ctrl)
 		mockPlanReader := mocks.NewMockPlanReader(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -135,7 +154,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		// Ensure it's in the discount window (5 days).
 		sub.EndDate = time.Now().Add(5 * 24 * time.Hour)
 
-		// **FIX: Clear the activation event before renewal**
+		// Clear the activation event before renewal
 		_ = sub.PullEvents()
 
 		mockSubRepo.EXPECT().
@@ -162,7 +181,6 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		mockEventPub.EXPECT().
 			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, events ...domain.DomainEvent) error {
-				// Now only the renewed event is present.
 				require.Len(t, events, 1)
 				assert.Equal(t, "subscription.renewed", events[0].EventType())
 				return nil
@@ -171,11 +189,14 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
+		setCacheInvalidationExpectations(sub.UserID, sub.ID)
+
 		handler := NewConfirmPaymentHandler(
 			mockSubRepo,
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -183,7 +204,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("success – renew active subscription without discount (outside window)", func(t *testing.T) {
+	t.Run("success – renew active subscription without discount (outside window) and invalidates cache", func(t *testing.T) {
 		mockSubRepo := mocks.NewMockRepository(ctrl)
 		mockPlanReader := mocks.NewMockPlanReader(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -221,17 +242,75 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
+		setCacheInvalidationExpectations(sub.UserID, sub.ID)
+
 		handler := NewConfirmPaymentHandler(
 			mockSubRepo,
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
 		err := handler.Handle(ctx, cmd)
 		require.NoError(t, err)
 	})
+
+	t.Run("success – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		mockSubRepo := mocks.NewMockRepository(ctrl)
+		mockPlanReader := mocks.NewMockPlanReader(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+
+		sub := createPendingSub(t, "user-123", 1, "tx-456")
+
+		mockSubRepo.EXPECT().
+			GetByID(ctx, cmd.SubscriptionID).
+			Return(sub, nil)
+
+		mockPlanReader.EXPECT().
+			GetByID(ctx, sub.PlanID).
+			Return(validPlanView, nil)
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		mockSubRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			Return(sub, nil)
+
+		mockEventPub.EXPECT().
+			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation fails – allow with AnyTimes.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+
+		handler := NewConfirmPaymentHandler(
+			mockSubRepo,
+			mockPlanReader,
+			mockTxStarter,
+			mockEventPub,
+			mockCache,
+			testLogger,
+		)
+
+		err := handler.Handle(ctx, cmd)
+		require.NoError(t, err)
+	})
+
+	// ---- Error paths (no cache calls expected) ----
 
 	t.Run("error – subscription not found", func(t *testing.T) {
 		mockSubRepo := mocks.NewMockRepository(ctrl)
@@ -248,6 +327,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -275,6 +355,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -305,6 +386,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -335,6 +417,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -360,6 +443,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -392,6 +476,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -431,6 +516,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -474,6 +560,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 
@@ -518,6 +605,7 @@ func TestConfirmPaymentHandler_Handle(t *testing.T) {
 			mockPlanReader,
 			mockTxStarter,
 			mockEventPub,
+			mockCache,
 			testLogger,
 		)
 

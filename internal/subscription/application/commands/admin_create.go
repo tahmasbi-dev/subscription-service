@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	planDomain "subscription-service/internal/plan/domain"
 	"subscription-service/internal/subscription/application"
 	subDomain "subscription-service/internal/subscription/domain"
@@ -19,6 +20,7 @@ type AdminCreateSubscriptionHandler struct {
 	subRepo   subDomain.Repository
 	eventPub  application.EventPublisher
 	txStarter application.TransactionStarter
+	cache     cache.Cache
 	logger    *slog.Logger
 }
 
@@ -27,6 +29,7 @@ func NewAdminCreateSubscriptionHandler(
 	subRepo subDomain.Repository,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *AdminCreateSubscriptionHandler {
 	return &AdminCreateSubscriptionHandler{
@@ -34,6 +37,7 @@ func NewAdminCreateSubscriptionHandler(
 		subRepo:   subRepo,
 		eventPub:  eventPub,
 		txStarter: txStarter,
+		cache:     cache,
 		logger:    logger,
 	}
 }
@@ -129,6 +133,9 @@ func (h *AdminCreateSubscriptionHandler) Handle(ctx context.Context, cmd AdminCr
 	}
 
 	log.Info("subscription created successfully", slog.String("subscription_id", saved.ID))
+
+	application.InvalidateSubscriptionCache(ctx, h.cache, cmd.UserID, saved.ID)
+
 	resp := application.AdminCreateSubscriptionResponse{
 		ID:               saved.ID,
 		UserID:           saved.UserID,

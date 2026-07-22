@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 	"time"
 
@@ -17,6 +18,7 @@ type AutoRenewHandler struct {
 	payment    application.PaymentGateway
 	eventPub   application.EventPublisher
 	txStarter  application.TransactionStarter
+	cache      cache.Cache
 	logger     *slog.Logger
 }
 
@@ -26,6 +28,7 @@ func NewAutoRenewHandler(
 	payment application.PaymentGateway,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *AutoRenewHandler {
 	return &AutoRenewHandler{
@@ -34,6 +37,7 @@ func NewAutoRenewHandler(
 		payment:    payment,
 		eventPub:   eventPub,
 		txStarter:  txStarter,
+		cache:      cache,
 		logger:     logger,
 	}
 }
@@ -94,6 +98,8 @@ func (h *AutoRenewHandler) Run(ctx context.Context) error {
 			h.logger.Error("failed to commit tx", "error", err)
 			continue
 		}
+
+		application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
 
 		h.logger.Info("auto-renew payment initiated", "sub_id", sub.ID, "tx_id", txID)
 	}

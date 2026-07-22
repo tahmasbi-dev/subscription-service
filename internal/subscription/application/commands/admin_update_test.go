@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/internal/subscription/infrastructure"
@@ -22,6 +24,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
@@ -57,7 +60,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		SubscriptionID: "550e8400-e29b-41d4-a716-446655440000",
 	}
 
-	// Helper: set up common expectations for a successful update.
+	// Helper: set up common expectations for a successful update (including cache invalidation).
 	setupSuccessMocks := func(
 		mockRepo *mocks.MockRepository,
 		mockTxStarter *mocks.MockTransactionStarter,
@@ -65,7 +68,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		mockEventPub *mocks.MockEventPublisher,
 		mockPlanReader *mocks.MockPlanReader,
 		sub *domain.Subscription,
-		expectedPlanID int64, // <-- expected plan ID after update
+		expectedPlanID int64,
 	) {
 		mockRepo.EXPECT().
 			GetByID(ctx, validCmd.SubscriptionID).
@@ -91,6 +94,20 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation expectations.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildUserStatusKey(sub.UserID)).
+			Return(nil)
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, key string) error {
+				assert.Contains(t, key, cache.KeyPrefixAdminGet)
+				return nil
+			})
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+			Return(nil)
 	}
 
 	t.Run("success – update plan only", func(t *testing.T) {
@@ -107,7 +124,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, newPlanID)
 
-		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
+		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter, mockCache)
 		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
@@ -131,7 +148,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, sub.PlanID)
 
-		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
+		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter, mockCache)
 		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
@@ -155,7 +172,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, sub.PlanID)
 
-		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
+		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter, mockCache)
 		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
@@ -177,7 +194,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, sub.PlanID)
 
-		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
+		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter, mockCache)
 		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
@@ -208,7 +225,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 
 		setupSuccessMocks(mockRepo, mockTxStarter, mockTx, mockEventPub, mockPlanReader, sub, newPlanID)
 
-		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
+		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter, mockCache)
 		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
@@ -220,9 +237,56 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 		assert.Equal(t, newAutoRenew, updatedSub.AutoRenewEnabled)
 	})
 
-	// ... error tests remain the same, but ensure PlanReader expectations use the correct plan ID.
+	t.Run("success – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+		mockPlanReader := mocks.NewMockPlanReader(ctrl)
 
-	// Example error test corrected:
+		sub := createDomainSub()
+		cmd := validCmd
+		newPlanID := int64(2)
+		cmd.PlanID = &newPlanID
+
+		mockRepo.EXPECT().
+			GetByID(ctx, validCmd.SubscriptionID).
+			Return(sub, nil)
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		mockRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			Return(sub, nil)
+
+		mockEventPub.EXPECT().
+			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockPlanReader.EXPECT().
+			GetByID(ctx, newPlanID).
+			Return(validPlanView, nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation errors – we allow with AnyTimes.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+
+		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter, mockCache)
+		updatedSub, err := handler.Handle(ctx, cmd)
+
+		require.NoError(t, err)
+		assert.Equal(t, newPlanID, updatedSub.PlanID)
+	})
+	
 	t.Run("error – planReader.GetByID fails after save", func(t *testing.T) {
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -245,9 +309,7 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
-				return s, nil
-			})
+			Return(sub, nil)
 
 		mockEventPub.EXPECT().
 			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
@@ -257,10 +319,9 @@ func TestAdminUpdateSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, newPlanID).
 			Return(nil, errors.New("plan not found"))
 
-		// Expect Rollback (not Commit) because the handler returns early.
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter)
+		handler := NewAdminUpdateSubscriptionHandler(mockPlanReader, mockRepo, testLogger, mockEventPub, mockTxStarter, mockCache)
 		updatedSub, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)

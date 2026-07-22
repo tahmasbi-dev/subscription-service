@@ -43,6 +43,11 @@ type Config struct {
 	Logging struct {
 		LogLevel string
 	}
+	Redis struct {
+		Addr     string
+		Password string
+		DB       int
+	}
 }
 
 // LoadConfig loads configuration from environment variables.
@@ -81,6 +86,11 @@ func LoadConfig() (*Config, error) {
 
 	// Logging
 	cfg.Logging.LogLevel = getEnv("LOG_LEVEL", "info")
+
+	// Redis
+	cfg.Redis.Addr = getEnv("REDIS_ADDR", "localhost:6379")
+	cfg.Redis.Password = getEnv("REDIS_PASSWORD", "")
+	cfg.Redis.DB = getEnvInt("REDIS_DB", 0)
 
 	return cfg, nil
 }

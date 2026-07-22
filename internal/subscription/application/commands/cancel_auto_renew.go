@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,7 @@ type CancelAutoRenewHandler struct {
 	repo      domain.Repository
 	eventPub  application.EventPublisher
 	txStarter application.TransactionStarter
+	cache     cache.Cache
 	logger    *slog.Logger
 }
 
@@ -23,12 +25,14 @@ func NewCancelAutoRenewHandler(
 	repo domain.Repository,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *CancelAutoRenewHandler {
 	return &CancelAutoRenewHandler{
 		repo:      repo,
 		eventPub:  eventPub,
 		txStarter: txStarter,
+		cache:     cache,
 		logger:    logger,
 	}
 }
@@ -97,6 +101,8 @@ func (h *CancelAutoRenewHandler) Handle(ctx context.Context, cmd CancelAutoRenew
 		log.Error("commit failed", slog.String("error", err.Error()))
 		return nil, fmt.Errorf("failed to commit tx: %w", err)
 	}
+
+	application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
 
 	log.Info("auto-renew cancelled successfully", slog.String("sub_id", saved.ID))
 

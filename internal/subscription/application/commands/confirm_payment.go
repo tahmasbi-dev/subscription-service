@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 	"subscription-service/internal/subscription/infrastructure"
 	"time"
@@ -18,6 +19,7 @@ type ConfirmPaymentHandler struct {
 	planReader application.PlanReader
 	txStarter  application.TransactionStarter
 	eventPub   application.EventPublisher
+	cache      cache.Cache
 	logger     *slog.Logger
 }
 
@@ -26,6 +28,7 @@ func NewConfirmPaymentHandler(
 	planReader application.PlanReader,
 	txStarter application.TransactionStarter,
 	eventPub application.EventPublisher,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *ConfirmPaymentHandler {
 	return &ConfirmPaymentHandler{
@@ -33,6 +36,7 @@ func NewConfirmPaymentHandler(
 		planReader: planReader,
 		txStarter:  txStarter,
 		eventPub:   eventPub,
+		cache:      cache,
 		logger:     logger,
 	}
 }
@@ -111,6 +115,8 @@ func (h *ConfirmPaymentHandler) Handle(ctx context.Context, cmd ConfirmPaymentCo
 		return err
 	}
 
+	application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
+	
 	log.Info("payment confirmed", "status", sub.Status)
 	return nil
 }

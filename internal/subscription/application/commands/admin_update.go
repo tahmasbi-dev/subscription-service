@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/pkg/logger"
@@ -16,10 +17,11 @@ type AdminUpdateSubscriptionHandler struct {
 	logger     *slog.Logger
 	txStarter  application.TransactionStarter
 	eventPub   application.EventPublisher
+	cache      cache.Cache
 }
 
-func NewAdminUpdateSubscriptionHandler(planReader application.PlanReader, repo domain.Repository, logger *slog.Logger, eventPub application.EventPublisher, txStarter application.TransactionStarter) *AdminUpdateSubscriptionHandler {
-	return &AdminUpdateSubscriptionHandler{planReader: planReader, repo: repo, logger: logger, eventPub: eventPub, txStarter: txStarter}
+func NewAdminUpdateSubscriptionHandler(planReader application.PlanReader, repo domain.Repository, logger *slog.Logger, eventPub application.EventPublisher, txStarter application.TransactionStarter, cache cache.Cache) *AdminUpdateSubscriptionHandler {
+	return &AdminUpdateSubscriptionHandler{planReader: planReader, repo: repo, logger: logger, eventPub: eventPub, txStarter: txStarter, cache: cache}
 }
 
 func (h *AdminUpdateSubscriptionHandler) Handle(ctx context.Context, cmd AdminUpdateSubscriptionCommand) (*application.AdminSubscriptionResponse, error) {
@@ -102,6 +104,8 @@ func (h *AdminUpdateSubscriptionHandler) Handle(ctx context.Context, cmd AdminUp
 		log.Error("commit failed", slog.String("error", err.Error()))
 		return nil, err
 	}
+
+	application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
 
 	log.Info("subscription updated successfully")
 

@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 )
@@ -20,6 +22,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
@@ -38,7 +41,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 		SubscriptionID: "550e8400-e29b-41d4-a716-446655440000",
 	}
 
-	t.Run("success", func(t *testing.T) {
+	t.Run("success – cancels subscription and invalidates cache", func(t *testing.T) {
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -54,7 +57,6 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(mockTx, nil)
 
-		// Save: expect the subscription to be saved after cancellation.
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
@@ -63,7 +65,6 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 				return s, nil
 			})
 
-		// After Save, the handler pulls events. We'll return one event.
 		mockEventPub.EXPECT().
 			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, events ...domain.DomainEvent) error {
@@ -75,12 +76,65 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		// Cache invalidation as per helpers.go
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildUserStatusKey(sub.UserID)).
+			Return(nil)
+		mockCache.EXPECT().
+			Delete(gomock.Any(), cache.BuildAdminGetKey(sub.ID)).
+			Return(nil)
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+			Return(nil)
+
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		result, err := handler.Handle(ctx, validCmd)
 
 		require.NoError(t, err)
 		assert.Equal(t, string(domain.StatusCancelled), result.Status)
 		assert.NotNil(t, result.CancelledAt)
+	})
+
+	t.Run("success – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+
+		sub := createActiveSub()
+
+		mockRepo.EXPECT().
+			GetByID(ctx, validCmd.SubscriptionID).
+			Return(sub, nil)
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		mockRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			Return(sub, nil)
+
+		mockEventPub.EXPECT().
+			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation errors – we allow them with AnyTimes.
+		mockCache.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), gomock.Any()).
+			Return(errors.New("cache error")).AnyTimes()
+
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
+		result, err := handler.Handle(ctx, validCmd)
+
+		require.NoError(t, err)
+		assert.Equal(t, string(domain.StatusCancelled), result.Status)
 	})
 
 	t.Run("error – subscription not found", func(t *testing.T) {
@@ -92,7 +146,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, validCmd.SubscriptionID).
 			Return(nil, domain.ErrSubscriptionNotFound)
 
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.ErrorIs(t, err, domain.ErrSubscriptionNotFound)
@@ -108,7 +162,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, validCmd.SubscriptionID).
 			Return(nil, dbErr)
 
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.ErrorIs(t, err, dbErr)
@@ -126,30 +180,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, validCmd.SubscriptionID).
 			Return(sub, nil)
 
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
-		_, err := handler.Handle(ctx, validCmd)
-
-		require.ErrorIs(t, err, domain.ErrSubscriptionNotActive)
-	})
-
-	t.Run("error – domain Cancel fails (already cancelled)", func(t *testing.T) {
-		mockRepo := mocks.NewMockRepository(ctrl)
-		mockEventPub := mocks.NewMockEventPublisher(ctrl)
-		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
-
-		sub := createActiveSub()
-		sub.Status = domain.StatusCancelled // already cancelled
-
-		mockRepo.EXPECT().
-			GetByID(ctx, validCmd.SubscriptionID).
-			Return(sub, nil)
-
-		// The handler will check sub.Status before calling Cancel, so it will return early.
-		// But we want to test the case where sub.Cancel itself returns an error.
-		// Since the handler checks status first, this test actually tests the status check.
-		// We already have a test for "subscription is not active".
-		// This test could be removed, but we can keep it to ensure domain.Cancel is not called on invalid status.
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.ErrorIs(t, err, domain.ErrSubscriptionNotActive)
@@ -170,7 +201,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(nil, errors.New("connection failed"))
 
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.Error(t, err)
@@ -199,7 +230,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.Error(t, err)
@@ -224,9 +255,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
-				return s, nil
-			})
+			Return(sub, nil)
 
 		mockEventPub.EXPECT().
 			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
@@ -234,7 +263,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.Error(t, err)
@@ -259,9 +288,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
-				return s, nil
-			})
+			Return(sub, nil)
 
 		mockEventPub.EXPECT().
 			PublishSubscriptionEvents(ctx, mockTx, gomock.Any()).
@@ -270,7 +297,7 @@ func TestAdminCancelSubscriptionHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(errors.New("commit failed"))
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewAdminCancelSubscriptionHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, validCmd)
 
 		require.Error(t, err)

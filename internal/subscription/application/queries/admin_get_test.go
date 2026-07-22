@@ -2,6 +2,7 @@ package queries
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -11,6 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
+	"subscription-service/internal/subscription/application"
 	"subscription-service/internal/subscription/application/mocks"
 	"subscription-service/internal/subscription/domain"
 	"subscription-service/internal/subscription/infrastructure"
@@ -20,6 +24,7 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
@@ -47,7 +52,15 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 		return sub
 	}
 
-	t.Run("success – returns subscription and plan", func(t *testing.T) {
+	// Helper: build a cached admin response.
+	buildCachedAdminResponse := func(sub *domain.Subscription, planTitle string) string {
+		resp := application.ToAdminSubscriptionResponse(sub)
+		resp.PlanTitle = planTitle
+		b, _ := json.Marshal(resp)
+		return string(b)
+	}
+
+	t.Run("cache hit – returns cached response", func(t *testing.T) {
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockPlanReader := mocks.NewMockPlanReader(ctrl)
 
@@ -55,6 +68,38 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 		cmd := GetSubscriptionByIDQuery{
 			SubscriptionID: sub.ID,
 		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+		cachedJSON := buildCachedAdminResponse(sub, "Premium Plan")
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return(cachedJSON, nil)
+
+		// No repo or plan reader calls expected.
+
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
+		resp, err := handler.Handle(ctx, cmd)
+
+		require.NoError(t, err)
+		assert.NotNil(t, resp)
+		assert.Equal(t, sub.ID, resp.ID)
+		assert.Equal(t, "Premium Plan", resp.PlanTitle)
+		assert.Equal(t, sub.UserID, resp.UserID)
+	})
+
+	t.Run("cache miss – fetches from repo and stores in cache", func(t *testing.T) {
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockPlanReader := mocks.NewMockPlanReader(ctrl)
+
+		sub := createDomainSub()
+		cmd := GetSubscriptionByIDQuery{
+			SubscriptionID: sub.ID,
+		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return("", nil)
 
 		mockRepo.EXPECT().
 			GetByID(ctx, cmd.SubscriptionID).
@@ -64,7 +109,114 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, sub.PlanID).
 			Return(validPlanView, nil)
 
-		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
+		mockCache.EXPECT().
+			Set(ctx, key, gomock.Any(), cache.TTLAdminGet).
+			Return(nil)
+
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
+		resp, err := handler.Handle(ctx, cmd)
+
+		require.NoError(t, err)
+		assert.NotNil(t, resp)
+		assert.Equal(t, sub.ID, resp.ID)
+		assert.Equal(t, validPlanView.Title, resp.PlanTitle)
+	})
+
+	t.Run("cache get error – falls back to repo and caches", func(t *testing.T) {
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockPlanReader := mocks.NewMockPlanReader(ctrl)
+
+		sub := createDomainSub()
+		cmd := GetSubscriptionByIDQuery{
+			SubscriptionID: sub.ID,
+		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return("", errors.New("redis connection error"))
+
+		mockRepo.EXPECT().
+			GetByID(ctx, cmd.SubscriptionID).
+			Return(sub, nil)
+
+		mockPlanReader.EXPECT().
+			GetByID(ctx, sub.PlanID).
+			Return(validPlanView, nil)
+
+		mockCache.EXPECT().
+			Set(ctx, key, gomock.Any(), cache.TTLAdminGet).
+			Return(nil)
+
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
+		resp, err := handler.Handle(ctx, cmd)
+
+		require.NoError(t, err)
+		assert.NotNil(t, resp)
+		assert.Equal(t, sub.ID, resp.ID)
+	})
+
+	t.Run("cache set fails – still returns response", func(t *testing.T) {
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockPlanReader := mocks.NewMockPlanReader(ctrl)
+
+		sub := createDomainSub()
+		cmd := GetSubscriptionByIDQuery{
+			SubscriptionID: sub.ID,
+		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return("", nil)
+
+		mockRepo.EXPECT().
+			GetByID(ctx, cmd.SubscriptionID).
+			Return(sub, nil)
+
+		mockPlanReader.EXPECT().
+			GetByID(ctx, sub.PlanID).
+			Return(validPlanView, nil)
+
+		mockCache.EXPECT().
+			Set(ctx, key, gomock.Any(), cache.TTLAdminGet).
+			Return(errors.New("cache set error"))
+
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
+		resp, err := handler.Handle(ctx, cmd)
+
+		require.NoError(t, err)
+		assert.NotNil(t, resp)
+		assert.Equal(t, sub.ID, resp.ID)
+	})
+
+	t.Run("success – returns subscription and plan", func(t *testing.T) {
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockPlanReader := mocks.NewMockPlanReader(ctrl)
+
+		sub := createDomainSub()
+		cmd := GetSubscriptionByIDQuery{
+			SubscriptionID: sub.ID,
+		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return("", nil)
+
+		mockRepo.EXPECT().
+			GetByID(ctx, cmd.SubscriptionID).
+			Return(sub, nil)
+
+		mockPlanReader.EXPECT().
+			GetByID(ctx, sub.PlanID).
+			Return(validPlanView, nil)
+
+		mockCache.EXPECT().
+			Set(ctx, key, gomock.Any(), cache.TTLAdminGet).
+			Return(nil)
+
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.NoError(t, err)
@@ -84,12 +236,19 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 		cmd := GetSubscriptionByIDQuery{
 			SubscriptionID: "550e8400-e29b-41d4-a716-446655440001",
 		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return("", nil)
 
 		mockRepo.EXPECT().
 			GetByID(ctx, cmd.SubscriptionID).
 			Return(nil, domain.ErrSubscriptionNotFound)
 
-		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
+		// No Set expected because we return early.
+
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.ErrorIs(t, err, domain.ErrSubscriptionNotFound)
@@ -103,13 +262,18 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 		cmd := GetSubscriptionByIDQuery{
 			SubscriptionID: "550e8400-e29b-41d4-a716-446655440002",
 		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return("", nil)
 
 		dbErr := errors.New("database connection lost")
 		mockRepo.EXPECT().
 			GetByID(ctx, cmd.SubscriptionID).
 			Return(nil, dbErr)
 
-		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)
@@ -125,6 +289,11 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 		cmd := GetSubscriptionByIDQuery{
 			SubscriptionID: sub.ID,
 		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return("", nil)
 
 		mockRepo.EXPECT().
 			GetByID(ctx, cmd.SubscriptionID).
@@ -134,7 +303,9 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, sub.PlanID).
 			Return(nil, domain.ErrPlanNotFound)
 
-		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
+		// No Set expected because we return early on error.
+
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.ErrorIs(t, err, domain.ErrPlanNotFound)
@@ -149,6 +320,11 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 		cmd := GetSubscriptionByIDQuery{
 			SubscriptionID: sub.ID,
 		}
+		key := cache.BuildAdminGetKey(cmd.SubscriptionID)
+
+		mockCache.EXPECT().
+			Get(ctx, key).
+			Return("", nil)
 
 		mockRepo.EXPECT().
 			GetByID(ctx, cmd.SubscriptionID).
@@ -159,7 +335,7 @@ func TestAdminGetSubscriptionHandler_Handle(t *testing.T) {
 			GetByID(ctx, sub.PlanID).
 			Return(nil, planErr)
 
-		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockRepo, testLogger)
+		handler := NewAdminGetSubscriptionHandler(mockPlanReader, mockCache, mockRepo, testLogger)
 		resp, err := handler.Handle(ctx, cmd)
 
 		require.Error(t, err)

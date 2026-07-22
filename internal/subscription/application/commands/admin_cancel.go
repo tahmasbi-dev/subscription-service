@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/subscription/application"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,7 @@ type AdminCancelSubscriptionHandler struct {
 	repo      domain.Repository
 	eventPub  application.EventPublisher
 	txStarter application.TransactionStarter
+	cache     cache.Cache
 	logger    *slog.Logger
 }
 
@@ -24,12 +26,14 @@ func NewAdminCancelSubscriptionHandler(
 	repo domain.Repository,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *AdminCancelSubscriptionHandler {
 	return &AdminCancelSubscriptionHandler{
 		repo:      repo,
 		eventPub:  eventPub,
 		txStarter: txStarter,
+		cache:     cache,
 		logger:    logger,
 	}
 }
@@ -105,6 +109,8 @@ func (h *AdminCancelSubscriptionHandler) Handle(ctx context.Context, cmd AdminCa
 	}
 
 	log.Info("subscription cancelled successfully", slog.String("sub_id", saved.ID))
+
+	application.InvalidateSubscriptionCache(ctx, h.cache, sub.UserID, sub.ID)
 
 	resp := application.ToAdminSubscriptionResponse(saved)
 
