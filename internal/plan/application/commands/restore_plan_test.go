@@ -13,16 +13,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/plan/application/mocks"
 	"subscription-service/internal/plan/domain"
 )
 
 func TestRestorePlanHandler_Handle(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
 	ctx := context.Background()
 
 	// Base command
@@ -53,7 +51,11 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 		return plan
 	}
 
-	t.Run("successful restore", func(t *testing.T) {
+	t.Run("successful restore – invalidates plan cache", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -98,15 +100,72 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
-		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		// --- Cache invalidation expectation ---
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+			Return(nil)
+
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		result, err := handler.Handle(ctx, cmd)
 		require.NoError(t, err)
 		assert.Equal(t, plan.ID, result.ID)
 		assert.True(t, result.IsActive)
-		// DeletedAt is not in PlanResponse, so we don't check it.
+	})
+
+	t.Run("successful restore – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		mockRepo.EXPECT().
+			Restore(ctx, cmd.ID).
+			Return(nil)
+
+		plan := createValidPlan(cmd.ID, "Restored Plan")
+		plan.IsActive = false
+		now := time.Now()
+		plan.DeletedAt = &now
+
+		mockRepo.EXPECT().
+			GetByID(ctx, cmd.ID).
+			Return(plan, nil)
+
+		mockRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			Return(plan, nil)
+
+		mockEventPub.EXPECT().
+			PublishPlanEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// --- Cache invalidation fails ---
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+			Return(errors.New("cache error"))
+
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
+		result, err := handler.Handle(ctx, cmd)
+		require.NoError(t, err)
+		assert.True(t, result.IsActive)
 	})
 
 	t.Run("BeginTx error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -115,13 +174,17 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(nil, errors.New("connection failed"))
 
-		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, cmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to begin tx")
 	})
 
 	t.Run("repo.Restore returns error (plan not found)", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -137,12 +200,16 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, cmd)
 		require.ErrorIs(t, err, domain.ErrPlanNotFound)
 	})
 
 	t.Run("repo.GetByID error after restore", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -162,13 +229,17 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, cmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "db error")
 	})
 
 	t.Run("domain.Restore returns error (plan already active)", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -191,12 +262,16 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, cmd)
 		require.ErrorIs(t, err, domain.ErrPlanIsActive)
 	})
 
 	t.Run("repo.Save error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -224,13 +299,17 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, cmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "save failed")
 	})
 
 	t.Run("PublishPlanEvents error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -262,13 +341,17 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, cmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "publish failed")
 	})
 
 	t.Run("Commit error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -301,7 +384,7 @@ func TestRestorePlanHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(errors.New("commit failed"))
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, cmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "commit failed")

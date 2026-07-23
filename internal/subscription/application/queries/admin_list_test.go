@@ -439,13 +439,8 @@ func TestAdminListSubscriptionsHandler_Handle(t *testing.T) {
 			Page:   1,
 			Limit:  20,
 		}
-		key := buildKey(cmd)
 
-		// Cache.Get is always called first.
-		mockCache.EXPECT().
-			Get(ctx, key).
-			Return("", nil)
-
+		// No cache.Get expectation because the handler validates status before cache.
 		// No repo call, no cache.Set.
 
 		resp, err := handler.Handle(ctx, cmd)

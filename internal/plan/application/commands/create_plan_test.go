@@ -16,16 +16,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/plan/application/mocks"
 	"subscription-service/internal/plan/domain"
 )
 
 func TestCreatePlanHandler_Handle(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
 	ctx := context.Background()
 	baseCmd := CreatePlanCommand{
 		Title:            "Premium Plan",
@@ -60,7 +58,11 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 		return plan
 	}
 
-	t.Run("successful creation", func(t *testing.T) {
+	t.Run("successful creation – invalidates plan cache", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -83,7 +85,12 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
-		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		// Cache invalidation expectation
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+			Return(nil)
+
+		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		result, err := handler.Handle(ctx, baseCmd)
 
 		require.NoError(t, err)
@@ -92,8 +99,51 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 		assert.Equal(t, plan.Title, result.Title)
 	})
 
-	// --- Error paths: domain validation failures ---
+	t.Run("successful creation – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		plan := createValidPlan(t, baseCmd)
+
+		mockRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			Return(plan, nil)
+
+		mockEventPub.EXPECT().
+			PublishPlanEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation fails
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+			Return(errors.New("cache error"))
+
+		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
+		result, err := handler.Handle(ctx, baseCmd)
+
+		require.NoError(t, err)
+		assert.NotNil(t, result)
+	})
+
+	// Error paths: domain validation failures (no cache calls)
 	t.Run("validation error: empty title", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		invalidCmd := baseCmd
 		invalidCmd.Title = ""
 
@@ -101,6 +151,7 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 			mocks.NewMockRepository(ctrl),
 			mocks.NewMockEventPublisher(ctrl),
 			mocks.NewMockTransactionStarter(ctrl),
+			mockCache,
 			testLogger,
 		)
 		_, err := handler.Handle(ctx, invalidCmd)
@@ -108,6 +159,10 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 	})
 
 	t.Run("validation error: invalid plan type", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		invalidCmd := baseCmd
 		invalidCmd.Type = "quarterly"
 
@@ -115,6 +170,7 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 			mocks.NewMockRepository(ctrl),
 			mocks.NewMockEventPublisher(ctrl),
 			mocks.NewMockTransactionStarter(ctrl),
+			mockCache,
 			testLogger,
 		)
 		_, err := handler.Handle(ctx, invalidCmd)
@@ -123,6 +179,10 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 	})
 
 	t.Run("validation error: invalid price (zero)", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		invalidCmd := baseCmd
 		invalidCmd.PriceAmount = 0
 
@@ -130,6 +190,7 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 			mocks.NewMockRepository(ctrl),
 			mocks.NewMockEventPublisher(ctrl),
 			mocks.NewMockTransactionStarter(ctrl),
+			mockCache,
 			testLogger,
 		)
 		_, err := handler.Handle(ctx, invalidCmd)
@@ -137,6 +198,10 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 	})
 
 	t.Run("validation error: invalid discount (out of range)", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		invalidCmd := baseCmd
 		invalidCmd.RenewalDiscount = 150
 
@@ -144,6 +209,7 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 			mocks.NewMockRepository(ctrl),
 			mocks.NewMockEventPublisher(ctrl),
 			mocks.NewMockTransactionStarter(ctrl),
+			mockCache,
 			testLogger,
 		)
 		_, err := handler.Handle(ctx, invalidCmd)
@@ -152,6 +218,10 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 	})
 
 	t.Run("validation error: empty allowed roles", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		invalidCmd := baseCmd
 		invalidCmd.AllowedRoles = []string{}
 
@@ -159,14 +229,19 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 			mocks.NewMockRepository(ctrl),
 			mocks.NewMockEventPublisher(ctrl),
 			mocks.NewMockTransactionStarter(ctrl),
+			mockCache,
 			testLogger,
 		)
 		_, err := handler.Handle(ctx, invalidCmd)
 		require.ErrorIs(t, err, domain.ErrNoRoleSelected)
 	})
 
-	// --- Error path: BeginTx fails ---
+	// Error path: BeginTx fails (no cache calls)
 	t.Run("BeginTx error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -175,14 +250,18 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(nil, errors.New("connection failed"))
 
-		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to begin tx")
 	})
 
-	// --- Error path: repo.Save error ---
+	// Error path: repo.Save error (no cache calls)
 	t.Run("repo Save error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -198,14 +277,18 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "duplicate key violation")
 	})
 
-	// --- Error path: event publish fails ---
+	// Error path: event publish fails (no cache calls)
 	t.Run("event publish error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -227,14 +310,18 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "outbox save failed")
 	})
 
-	// --- Error path: commit fails ---
+	// Error path: commit fails (no cache calls)
 	t.Run("commit error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -257,7 +344,7 @@ func TestCreatePlanHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(errors.New("commit failed"))
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "commit failed")

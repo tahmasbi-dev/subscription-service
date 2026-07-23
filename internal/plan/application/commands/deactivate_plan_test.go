@@ -12,16 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	"subscription-service/internal/plan/application/mocks"
 	"subscription-service/internal/plan/domain"
 )
 
 func TestDeactivatePlanHandler_Handle(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
 	testLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
 	ctx := context.Background()
 
 	baseCmd := DeactivatePlanCommand{
@@ -48,7 +46,11 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 		return plan
 	}
 
-	t.Run("successful deactivation", func(t *testing.T) {
+	t.Run("successful deactivation – invalidates plan cache", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -64,7 +66,6 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 			GetByID(ctx, baseCmd.ID).
 			Return(plan, nil)
 
-		// After Deactivate, the plan's IsActive becomes false.
 		mockRepo.EXPECT().
 			Save(ctx, mockTx, gomock.Any()).
 			DoAndReturn(func(_ context.Context, _ pgx.Tx, p *domain.Plan) (*domain.Plan, error) {
@@ -84,15 +85,66 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(nil)
 		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
 
-		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		// Cache invalidation expectation
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+			Return(nil)
+
+		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		result, err := handler.Handle(ctx, baseCmd)
 
 		require.NoError(t, err)
 		assert.False(t, result.IsActive)
-		//assert.Equal(t, baseCmd.UpdatedBy, result.UpdatedBy)
+	})
+
+	t.Run("successful deactivation – cache invalidation fails, but operation succeeds", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
+		mockRepo := mocks.NewMockRepository(ctrl)
+		mockEventPub := mocks.NewMockEventPublisher(ctrl)
+		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+		mockTx := mocks.NewMockTx(ctrl)
+
+		plan := createValidPlan()
+
+		mockTxStarter.EXPECT().
+			BeginTx(ctx, pgx.TxOptions{}).
+			Return(mockTx, nil)
+
+		mockRepo.EXPECT().
+			GetByID(ctx, baseCmd.ID).
+			Return(plan, nil)
+
+		mockRepo.EXPECT().
+			Save(ctx, mockTx, gomock.Any()).
+			Return(plan, nil)
+
+		mockEventPub.EXPECT().
+			PublishPlanEvents(ctx, mockTx, gomock.Any()).
+			Return(nil)
+
+		mockTx.EXPECT().Commit(ctx).Return(nil)
+		mockTx.EXPECT().Rollback(ctx).Return(nil).AnyTimes()
+
+		// Cache invalidation fails
+		mockCache.EXPECT().
+			DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+			Return(errors.New("cache error"))
+
+		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
+		result, err := handler.Handle(ctx, baseCmd)
+
+		require.NoError(t, err)
+		assert.False(t, result.IsActive)
 	})
 
 	t.Run("plan not found", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -108,12 +160,16 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.ErrorIs(t, err, domain.ErrPlanNotFound)
 	})
 
 	t.Run("plan already deactivated", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -130,15 +186,18 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 			GetByID(ctx, baseCmd.ID).
 			Return(plan, nil)
 
-		// Deactivate should return ErrPlanAlreadyDeactivated
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.ErrorIs(t, err, domain.ErrPlanAlreadyDeactivated)
 	})
 
 	t.Run("BeginTx error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -147,13 +206,17 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 			BeginTx(ctx, pgx.TxOptions{}).
 			Return(nil, errors.New("connection failed"))
 
-		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to begin tx")
 	})
 
 	t.Run("Save error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -175,13 +238,17 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "db error")
 	})
 
 	t.Run("PublishPlanEvents error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -207,13 +274,17 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "outbox save failed")
 	})
 
 	t.Run("Commit error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		mockCache := cacheMocks.NewMockCache(ctrl)
 		mockRepo := mocks.NewMockRepository(ctrl)
 		mockEventPub := mocks.NewMockEventPublisher(ctrl)
 		mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -240,7 +311,7 @@ func TestDeactivatePlanHandler_Handle(t *testing.T) {
 		mockTx.EXPECT().Commit(ctx).Return(errors.New("commit failed"))
 		mockTx.EXPECT().Rollback(ctx).Return(nil)
 
-		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, testLogger)
+		handler := NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, testLogger)
 		_, err := handler.Handle(ctx, baseCmd)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "commit failed")

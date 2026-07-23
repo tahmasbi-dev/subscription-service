@@ -13,8 +13,3 @@ func InvalidateSubscriptionCache(ctx context.Context, c cache.Cache, userID, sub
 	}
 	_ = c.DeletePattern(ctx, cache.KeyPatternAdminListAll)
 }
-
-// InvalidatePlanCache deletes all plan list cache keys.
-func InvalidatePlanCache(ctx context.Context, c cache.Cache) {
-	_ = c.DeletePattern(ctx, cache.KeyPatternPlanListAll)
-}

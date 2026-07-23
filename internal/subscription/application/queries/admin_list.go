@@ -32,18 +32,6 @@ func (h *AdminListSubscriptionsHandler) Handle(ctx context.Context, query AdminL
 		"limit":    query.Limit,
 	})
 
-	// build cache key (we'll cache all variants)
-	key := cache.BuildAdminListKey(query.UserID, query.Status, query.PlanID, query.Page, query.Limit)
-
-	// try cache
-	cached, err := h.cache.Get(ctx, key)
-	if err == nil && cached != "" {
-		var resp application.AdminListSubscriptionsResponse
-		if cErr := json.Unmarshal([]byte(cached), &resp); cErr == nil {
-			return &resp, nil
-		}
-	}
-
 	filters := domain.ListFilters{
 		UserID: query.UserID,
 		PlanID: query.PlanID,
@@ -60,6 +48,19 @@ func (h *AdminListSubscriptionsHandler) Handle(ctx context.Context, query AdminL
 	}
 
 	log.Info("listing subscriptions with filters")
+
+	// build cache key (we'll cache all variants)
+	key := cache.BuildAdminListKey(query.UserID, query.Status, query.PlanID, query.Page, query.Limit)
+
+	// try cache
+	cached, err := h.cache.Get(ctx, key)
+	if err == nil && cached != "" {
+		var resp application.AdminListSubscriptionsResponse
+		if cErr := json.Unmarshal([]byte(cached), &resp); cErr == nil {
+			return &resp, nil
+		}
+	}
+
 	subs, total, err := h.repo.ListSubscriptions(ctx, filters)
 	if err != nil {
 		log.Error("failed to list subscriptions", slog.String("error", err.Error()))

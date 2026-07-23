@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"strings"
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	planDomain "subscription-service/internal/plan/domain"
 	subCommands "subscription-service/internal/subscription/application/commands"
 	subQueries "subscription-service/internal/subscription/application/queries"
@@ -35,6 +37,7 @@ type testSubscriptionApp struct {
 	mockTx         *mocks.MockTx
 	mockPlanReader *mocks.MockPlanReader
 	mockPayment    *mocks.MockPaymentGateway
+	mockCache      *cacheMocks.MockCache
 	httpHandler    *HTTPHandler
 }
 
@@ -42,6 +45,7 @@ type testSubscriptionApp struct {
 func newTestSubscriptionAppForCreate(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockEventPub := mocks.NewMockEventPublisher(ctrl)
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -56,6 +60,7 @@ func newTestSubscriptionAppForCreate(t *testing.T, userID string) *testSubscript
 		mockRepo,
 		mockEventPub,
 		mockTxStarter,
+		mockCache,
 		discardLogger,
 	)
 
@@ -93,6 +98,7 @@ func newTestSubscriptionAppForCreate(t *testing.T, userID string) *testSubscript
 		mockTxStarter:  mockTxStarter,
 		mockTx:         mockTx,
 		mockPlanReader: mockPlanReader,
+		mockCache:      mockCache,
 		httpHandler:    httpHandler,
 	}
 }
@@ -153,6 +159,17 @@ func TestHTTPHandler_CreateSubscription(t *testing.T) {
 
 				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("uuid-123")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusCreated,
 			expectedCode:   "",
@@ -203,6 +220,17 @@ func TestHTTPHandler_CreateSubscription(t *testing.T) {
 
 				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-789")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("uuid-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusCreated,
 			expectedCode:   "",
@@ -430,6 +458,7 @@ func TestHTTPHandler_CreateSubscription(t *testing.T) {
 func newTestSubscriptionAppForGet(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockPlanReader := mocks.NewMockPlanReader(ctrl)
 
@@ -437,6 +466,7 @@ func newTestSubscriptionAppForGet(t *testing.T, userID string) *testSubscription
 
 	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(
 		mockPlanReader,
+		mockCache,
 		mockRepo,
 		discardLogger,
 	)
@@ -470,6 +500,7 @@ func newTestSubscriptionAppForGet(t *testing.T, userID string) *testSubscription
 		ctrl:           ctrl,
 		mockRepo:       mockRepo,
 		mockPlanReader: mockPlanReader,
+		mockCache:      mockCache,
 		httpHandler:    httpHandler,
 	}
 }
@@ -509,6 +540,12 @@ func TestHTTPHandler_GetSubscription(t *testing.T) {
 					IsActive:         true,
 				}
 
+				key := cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440000")
+				// Cache miss
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
+
 				app.mockRepo.EXPECT().
 					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440000").
 					Return(sub, nil)
@@ -516,6 +553,11 @@ func TestHTTPHandler_GetSubscription(t *testing.T) {
 				app.mockPlanReader.EXPECT().
 					GetByID(gomock.Any(), int64(1)).
 					Return(plan, nil)
+
+				// Cache set
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLAdminGet).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -542,11 +584,14 @@ func TestHTTPHandler_GetSubscription(t *testing.T) {
 			userID: "admin-123",
 			subID:  "not-a-uuid",
 			setupMocks: func(app *testSubscriptionApp) {
-				// The application handler may call GetByID even with invalid UUID,
-				// so we expect it and return the domain error.
+				key := cache.BuildAdminGetKey("not-a-uuid")
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
 				app.mockRepo.EXPECT().
 					GetByID(gomock.Any(), "not-a-uuid").
 					Return(nil, domain.ErrInvalidSubscriptionID)
+				// No cache set (error)
 			},
 			expectedStatus: fiber.StatusBadRequest,
 			expectedCode:   "INVALID_SUBSCRIPTION_ID",
@@ -557,9 +602,14 @@ func TestHTTPHandler_GetSubscription(t *testing.T) {
 			userID: "admin-123",
 			subID:  "550e8400-e29b-41d4-a716-446655440001",
 			setupMocks: func(app *testSubscriptionApp) {
+				key := cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440001")
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
 				app.mockRepo.EXPECT().
 					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440001").
 					Return(nil, domain.ErrSubscriptionNotFound)
+				// No cache set
 			},
 			expectedStatus: fiber.StatusNotFound,
 			expectedCode:   "SUBSCRIPTION_NOT_FOUND",
@@ -574,13 +624,17 @@ func TestHTTPHandler_GetSubscription(t *testing.T) {
 				sub.SetID("550e8400-e29b-41d4-a716-446655440002")
 				sub.Status = domain.StatusActive
 
+				key := cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440002")
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
 				app.mockRepo.EXPECT().
 					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440002").
 					Return(sub, nil)
-
 				app.mockPlanReader.EXPECT().
 					GetByID(gomock.Any(), int64(99)).
 					Return(nil, domain.ErrPlanNotFound)
+				// No cache set (error)
 			},
 			expectedStatus: fiber.StatusNotFound,
 			expectedCode:   "PLAN_NOT_FOUND",
@@ -591,9 +645,14 @@ func TestHTTPHandler_GetSubscription(t *testing.T) {
 			userID: "admin-123",
 			subID:  "550e8400-e29b-41d4-a716-446655440003",
 			setupMocks: func(app *testSubscriptionApp) {
+				key := cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440003")
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
 				app.mockRepo.EXPECT().
 					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440003").
 					Return(nil, errors.New("database connection lost"))
+				// No cache set
 			},
 			expectedStatus: fiber.StatusInternalServerError,
 			expectedCode:   "INTERNAL_SERVER_ERROR",
@@ -634,12 +693,13 @@ func TestHTTPHandler_GetSubscription(t *testing.T) {
 func newTestSubscriptionAppForList(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Build the admin list handler with the mocked repository.
-	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(mockRepo, discardLogger)
+	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(mockRepo, mockCache, discardLogger)
 
 	// Other handlers are nil.
 	httpHandler := NewHTTPHandler(
@@ -671,6 +731,7 @@ func newTestSubscriptionAppForList(t *testing.T, userID string) *testSubscriptio
 		App:         app,
 		ctrl:        ctrl,
 		mockRepo:    mockRepo,
+		mockCache:   mockCache,
 		httpHandler: httpHandler,
 	}
 }
@@ -700,6 +761,11 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 				sub2.SetID("uuid-2")
 				sub2.Status = domain.StatusActive
 
+				key := cache.BuildAdminListKey("", "", 0, 1, 10)
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil) // cache miss
+
 				app.mockRepo.EXPECT().
 					ListSubscriptions(gomock.Any(), domain.ListFilters{
 						UserID: "",
@@ -709,6 +775,10 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 						Limit:  10,
 					}).
 					Return([]*domain.Subscription{sub1, sub2}, int64(2), nil)
+
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLAdminList).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -734,6 +804,11 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 				sub.SetID("uuid-3")
 				sub.Status = domain.StatusActive
 
+				key := cache.BuildAdminListKey("user-456", "", 0, 1, 10)
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
+
 				app.mockRepo.EXPECT().
 					ListSubscriptions(gomock.Any(), domain.ListFilters{
 						UserID: "user-456",
@@ -743,6 +818,10 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 						Limit:  10,
 					}).
 					Return([]*domain.Subscription{sub}, int64(1), nil)
+
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLAdminList).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -768,6 +847,11 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 				sub.SetID("uuid-4")
 				sub.Status = domain.StatusActive
 
+				key := cache.BuildAdminListKey("", "active", 0, 1, 10)
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
+
 				app.mockRepo.EXPECT().
 					ListSubscriptions(gomock.Any(), domain.ListFilters{
 						UserID: "",
@@ -777,6 +861,10 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 						Limit:  10,
 					}).
 					Return([]*domain.Subscription{sub}, int64(1), nil)
+
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLAdminList).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -801,6 +889,11 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 				sub.SetID("uuid-5")
 				sub.Status = domain.StatusActive
 
+				key := cache.BuildAdminListKey("", "", 5, 1, 10)
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
+
 				app.mockRepo.EXPECT().
 					ListSubscriptions(gomock.Any(), domain.ListFilters{
 						UserID: "",
@@ -810,6 +903,10 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 						Limit:  10,
 					}).
 					Return([]*domain.Subscription{sub}, int64(1), nil)
+
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLAdminList).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -836,6 +933,11 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 				sub2.SetID("uuid-7")
 				sub2.Status = domain.StatusActive
 
+				key := cache.BuildAdminListKey("", "", 0, 2, 2)
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
+
 				app.mockRepo.EXPECT().
 					ListSubscriptions(gomock.Any(), domain.ListFilters{
 						UserID: "",
@@ -845,6 +947,10 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 						Limit:  2,
 					}).
 					Return([]*domain.Subscription{sub1, sub2}, int64(4), nil)
+
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLAdminList).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -866,7 +972,8 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 				"limit":  "10",
 			},
 			setupMocks: func(app *testSubscriptionApp) {
-				// No repo call expected
+				// The handler will fail during status parsing before reaching cache.
+				// So no cache expectations.
 			},
 			expectedStatus: fiber.StatusBadRequest,
 			expectedCode:   "INVALID_SUBSCRIPTION_STATUS",
@@ -889,6 +996,11 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 				"limit": "10",
 			},
 			setupMocks: func(app *testSubscriptionApp) {
+				key := cache.BuildAdminListKey("", "", 0, 1, 10)
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
+
 				app.mockRepo.EXPECT().
 					ListSubscriptions(gomock.Any(), domain.ListFilters{
 						UserID: "",
@@ -898,6 +1010,7 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 						Limit:  10,
 					}).
 					Return(nil, int64(0), errors.New("database error"))
+				// No cache Set because error
 			},
 			expectedStatus: fiber.StatusInternalServerError,
 			expectedCode:   "INTERNAL_SERVER_ERROR",
@@ -948,6 +1061,7 @@ func TestHTTPHandler_ListSubscriptions(t *testing.T) {
 func newTestSubscriptionAppForUpdate(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockEventPub := mocks.NewMockEventPublisher(ctrl)
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -963,6 +1077,7 @@ func newTestSubscriptionAppForUpdate(t *testing.T, userID string) *testSubscript
 		discardLogger,
 		mockEventPub,
 		mockTxStarter,
+		mockCache,
 	)
 
 	// Other handlers are nil.
@@ -998,6 +1113,7 @@ func newTestSubscriptionAppForUpdate(t *testing.T, userID string) *testSubscript
 		mockTxStarter:  mockTxStarter,
 		mockTx:         mockTx,
 		mockPlanReader: mockPlanReader,
+		mockCache:      mockCache,
 		httpHandler:    httpHandler,
 	}
 }
@@ -1017,9 +1133,7 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 			name:   "success – update plan only",
 			userID: "admin-123",
 			subID:  "550e8400-e29b-41d4-a716-446655440000",
-			body: `{
-				"plan_id": 2
-			}`,
+			body:   `{"plan_id": 2}`,
 			setupMocks: func(app *testSubscriptionApp) {
 				sub, _ := domain.NewSubscription("user-456", 1, true)
 				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
@@ -1066,6 +1180,17 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 
 				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440000")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -1079,10 +1204,7 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 			name:   "success – update dates only",
 			userID: "admin-123",
 			subID:  "550e8400-e29b-41d4-a716-446655440000",
-			body: `{
-				"start_date": "2025-01-01T00:00:00Z",
-				"end_date": "2025-12-31T23:59:59Z"
-			}`,
+			body:   `{"start_date": "2025-01-01T00:00:00Z", "end_date": "2025-12-31T23:59:59Z"}`,
 			setupMocks: func(app *testSubscriptionApp) {
 				sub, _ := domain.NewSubscription("user-456", 1, true)
 				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
@@ -1130,6 +1252,17 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 
 				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440000")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -1143,10 +1276,7 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 			name:   "success – update payment and discount",
 			userID: "admin-123",
 			subID:  "550e8400-e29b-41d4-a716-446655440000",
-			body: `{
-				"payment_amount": 20000,
-				"discount_applied": 15
-			}`,
+			body:   `{"payment_amount": 20000, "discount_applied": 15}`,
 			setupMocks: func(app *testSubscriptionApp) {
 				sub, _ := domain.NewSubscription("user-456", 1, true)
 				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
@@ -1194,6 +1324,17 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 
 				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440000")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -1207,9 +1348,7 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 			name:   "success – update auto-renew",
 			userID: "admin-123",
 			subID:  "550e8400-e29b-41d4-a716-446655440000",
-			body: `{
-				"auto_renew": false
-			}`,
+			body:   `{"auto_renew": false}`,
 			setupMocks: func(app *testSubscriptionApp) {
 				sub, _ := domain.NewSubscription("user-456", 1, true)
 				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
@@ -1257,6 +1396,17 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 
 				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440000")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -1329,6 +1479,17 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 
 				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440000")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -1569,6 +1730,7 @@ func TestHTTPHandler_UpdateSubscription(t *testing.T) {
 func newTestSubscriptionAppForExtend(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockEventPub := mocks.NewMockEventPublisher(ctrl)
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -1580,6 +1742,7 @@ func newTestSubscriptionAppForExtend(t *testing.T, userID string) *testSubscript
 		mockRepo,
 		mockEventPub,
 		mockTxStarter,
+		mockCache,
 		discardLogger,
 	)
 
@@ -1615,6 +1778,7 @@ func newTestSubscriptionAppForExtend(t *testing.T, userID string) *testSubscript
 		mockTxStarter: mockTxStarter,
 		mockTx:        mockTx,
 		httpHandler:   httpHandler,
+		mockCache:     mockCache,
 	}
 }
 
@@ -1669,12 +1833,22 @@ func TestHTTPHandler_ExtendSubscription(t *testing.T) {
 
 				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440000")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data := resp["data"].(map[string]interface{})
-				// We can't easily check the exact end date here, but we verify it's not empty.
 				assert.NotEmpty(t, data["end_date"])
 			},
 		},
@@ -1912,9 +2086,11 @@ func TestHTTPHandler_ExtendSubscription(t *testing.T) {
 	}
 }
 
+// newTestSubscriptionAppForPurchase
 func newTestSubscriptionAppForPurchase(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockPlanReader := mocks.NewMockPlanReader(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -1929,6 +2105,7 @@ func newTestSubscriptionAppForPurchase(t *testing.T, userID string) *testSubscri
 		mockTxStarter,
 		mockPayment,
 		mockEventPub,
+		mockCache,
 		discardLogger,
 	)
 
@@ -1962,6 +2139,7 @@ func newTestSubscriptionAppForPurchase(t *testing.T, userID string) *testSubscri
 		mockTxStarter:  mockTxStarter,
 		mockPayment:    mockPayment,
 		mockEventPub:   mockEventPub,
+		mockCache:      mockCache,
 		httpHandler:    httpHandler,
 	}
 }
@@ -2034,6 +2212,17 @@ func TestHTTPHandler_Purchase(t *testing.T) {
 
 				mockTx2.EXPECT().Commit(gomock.Any()).Return(nil)
 				mockTx2.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-123")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("uuid-123")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusCreated,
 			expectedCode:   "",
@@ -2232,6 +2421,7 @@ func TestHTTPHandler_Purchase(t *testing.T) {
 func newTestSubscriptionAppForGetStatus(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockPlanReader := mocks.NewMockPlanReader(ctrl)
 
@@ -2241,6 +2431,7 @@ func newTestSubscriptionAppForGetStatus(t *testing.T, userID string) *testSubscr
 	getStatusHandler := subQueries.NewGetSubscriptionStatusHandler(
 		mockRepo, // order: repo first, then planReader (as per the actual constructor)
 		mockPlanReader,
+		mockCache,
 		discardLogger,
 	)
 
@@ -2272,6 +2463,7 @@ func newTestSubscriptionAppForGetStatus(t *testing.T, userID string) *testSubscr
 		ctrl:           ctrl,
 		mockRepo:       mockRepo,
 		mockPlanReader: mockPlanReader,
+		mockCache:      mockCache,
 		httpHandler:    httpHandler,
 	}
 }
@@ -2302,13 +2494,22 @@ func TestHTTPHandler_GetStatus(t *testing.T) {
 					Title: "Premium Plan",
 				}
 
+				key := cache.BuildUserStatusKey("user-123")
+				// Cache miss
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
+				// Repo fetch
 				app.mockRepo.EXPECT().
 					GetLatestByUserID(gomock.Any(), "user-123").
 					Return(sub, nil)
-
 				app.mockPlanReader.EXPECT().
 					GetByID(gomock.Any(), sub.PlanID).
 					Return(plan, nil)
+				// Cache set
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLStatus).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -2330,9 +2531,14 @@ func TestHTTPHandler_GetStatus(t *testing.T) {
 			name:   "success – user has no subscription (returns nil from GetLatest)",
 			userID: "user-456",
 			setupMocks: func(app *testSubscriptionApp) {
+				key := cache.BuildUserStatusKey("user-456")
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
 				app.mockRepo.EXPECT().
 					GetLatestByUserID(gomock.Any(), "user-456").
-					Return(nil, nil) // no subscription at all
+					Return(nil, nil)
+				// No cache set because there is no subscription.
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -2351,24 +2557,29 @@ func TestHTTPHandler_GetStatus(t *testing.T) {
 				sub.Status = domain.StatusExpired
 				sub.StartDate = time.Now().Add(-30 * 24 * time.Hour)
 				sub.EndDate = time.Now().Add(-1 * 24 * time.Hour)
-				// Set PlanID to 0 to avoid plan fetch
-				sub.PlanID = 0
+				sub.PlanID = 0 // avoid plan fetch
 
+				key := cache.BuildUserStatusKey("user-expired")
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
 				app.mockRepo.EXPECT().
 					GetLatestByUserID(gomock.Any(), "user-expired").
 					Return(sub, nil)
+				// Cache set with the expired subscription
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLStatus).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data := resp["data"].(map[string]interface{})
-				// The handler sets HasSubscription to true for any subscription.
 				assert.Equal(t, true, data["has_subscription"])
 				assert.Equal(t, "sub-uuid", data["id"])
 				assert.Equal(t, "expired", data["status"])
 				assert.Equal(t, true, data["is_expired"])
 				assert.Equal(t, false, data["is_active"])
-				// The message is in Persian.
 				assert.Equal(t, "اشتراک شما منقضی شده است. لطفاً برای استفاده مجدد از امکانات ویژه، اشتراک خود را تمدید کنید.", data["message"])
 			},
 		},
@@ -2384,9 +2595,14 @@ func TestHTTPHandler_GetStatus(t *testing.T) {
 			name:   "error – repository error",
 			userID: "user-789",
 			setupMocks: func(app *testSubscriptionApp) {
+				key := cache.BuildUserStatusKey("user-789")
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
 				app.mockRepo.EXPECT().
 					GetLatestByUserID(gomock.Any(), "user-789").
 					Return(nil, errors.New("database connection lost"))
+				// No cache set because error
 			},
 			expectedStatus: fiber.StatusInternalServerError,
 			expectedCode:   "INTERNAL_SERVER_ERROR",
@@ -2402,13 +2618,20 @@ func TestHTTPHandler_GetStatus(t *testing.T) {
 				sub.StartDate = time.Now().Add(-10 * 24 * time.Hour)
 				sub.EndDate = time.Now().Add(5 * 24 * time.Hour)
 
+				key := cache.BuildUserStatusKey("user-plan-missing")
+				app.mockCache.EXPECT().
+					Get(gomock.Any(), key).
+					Return("", nil)
 				app.mockRepo.EXPECT().
 					GetLatestByUserID(gomock.Any(), "user-plan-missing").
 					Return(sub, nil)
-
 				app.mockPlanReader.EXPECT().
 					GetByID(gomock.Any(), sub.PlanID).
 					Return(nil, domain.ErrPlanNotFound)
+				// Cache set still happens because we have a subscription
+				app.mockCache.EXPECT().
+					Set(gomock.Any(), key, gomock.Any(), cache.TTLStatus).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -2417,8 +2640,7 @@ func TestHTTPHandler_GetStatus(t *testing.T) {
 				assert.Equal(t, true, data["has_subscription"])
 				assert.Equal(t, "sub-uuid", data["id"])
 				assert.Equal(t, "active", data["status"])
-				// The handler sets PlanTitle to empty string.
-				assert.Equal(t, nil, data["plan_title"])
+				assert.Equal(t, "", data["plan_title"])
 			},
 		},
 	}
@@ -2460,6 +2682,7 @@ func TestHTTPHandler_GetStatus(t *testing.T) {
 func newTestSubscriptionAppForCancelAutoRenew(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockEventPub := mocks.NewMockEventPublisher(ctrl)
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -2470,6 +2693,7 @@ func newTestSubscriptionAppForCancelAutoRenew(t *testing.T, userID string) *test
 		mockRepo,
 		mockEventPub,
 		mockTxStarter,
+		mockCache,
 		discardLogger,
 	)
 
@@ -2501,6 +2725,7 @@ func newTestSubscriptionAppForCancelAutoRenew(t *testing.T, userID string) *test
 		mockRepo:      mockRepo,
 		mockEventPub:  mockEventPub,
 		mockTxStarter: mockTxStarter,
+		mockCache:     mockCache,
 		httpHandler:   httpHandler,
 	}
 }
@@ -2550,6 +2775,17 @@ func TestHTTPHandler_CancelAutoRenew(t *testing.T) {
 
 				mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-123")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("sub-uuid")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -2650,6 +2886,7 @@ func TestHTTPHandler_CancelAutoRenew(t *testing.T) {
 func newTestSubscriptionAppForEnableAutoRenew(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockEventPub := mocks.NewMockEventPublisher(ctrl)
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -2660,6 +2897,7 @@ func newTestSubscriptionAppForEnableAutoRenew(t *testing.T, userID string) *test
 		mockRepo,
 		mockEventPub,
 		mockTxStarter,
+		mockCache,
 		discardLogger,
 	)
 
@@ -2691,6 +2929,7 @@ func newTestSubscriptionAppForEnableAutoRenew(t *testing.T, userID string) *test
 		mockRepo:      mockRepo,
 		mockEventPub:  mockEventPub,
 		mockTxStarter: mockTxStarter,
+		mockCache:     mockCache,
 		httpHandler:   httpHandler,
 	}
 }
@@ -2735,6 +2974,17 @@ func TestHTTPHandler_EnableAutoRenew(t *testing.T) {
 				// EnableAutoRenew does not emit events, so we don't expect event publish.
 				mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-123")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("sub-uuid")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -2848,6 +3098,7 @@ func TestHTTPHandler_EnableAutoRenew(t *testing.T) {
 func newTestSubscriptionAppForRenew(t *testing.T, userID string) *testSubscriptionApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockPlanReader := mocks.NewMockPlanReader(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -2862,6 +3113,7 @@ func newTestSubscriptionAppForRenew(t *testing.T, userID string) *testSubscripti
 		mockTxStarter,
 		mockPayment,
 		mockEventPub,
+		mockCache,
 		discardLogger,
 	)
 
@@ -2895,6 +3147,7 @@ func newTestSubscriptionAppForRenew(t *testing.T, userID string) *testSubscripti
 		mockTxStarter:  mockTxStarter,
 		mockPayment:    mockPayment,
 		mockEventPub:   mockEventPub,
+		mockCache:      mockCache,
 		httpHandler:    httpHandler,
 	}
 }
@@ -2912,20 +3165,13 @@ func TestHTTPHandler_Renew(t *testing.T) {
 		{
 			name:   "success – renew with current plan",
 			userID: "user-123",
-			body:   `{}`, // no plan_id, uses current
+			body:   `{}`,
 			setupMocks: func(app *testSubscriptionApp) {
-				// The handler will call GetActiveByUserID, PlanReader.GetByID, PaymentGateway.CreatePayment, etc.
-				// We'll mock the success path of RenewSubscriptionHandler.
-				// Instead of mocking all internal calls, we can mock the handler's Handle method,
-				// but we don't have a mock for the handler itself. We'll mock the dependencies.
-				// However, the handler is instantiated with the mocks, so we need to set expectations on those mocks.
-				// For simplicity, we'll mock the dependencies as they would be called in the handler.
-
 				sub, _ := domain.NewSubscription("user-123", 1, true)
 				sub.SetID("sub-uuid")
 				sub.Status = domain.StatusActive
 				sub.StartDate = time.Now().Add(-30 * 24 * time.Hour)
-				sub.EndDate = time.Now().Add(5 * 24 * time.Hour) // within discount window
+				sub.EndDate = time.Now().Add(5 * 24 * time.Hour)
 				sub.PaymentAmount = 10000
 
 				plan := &infrastructure.PlanView{
@@ -2959,6 +3205,17 @@ func TestHTTPHandler_Renew(t *testing.T) {
 
 				mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-123")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("sub-uuid")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -3010,6 +3267,17 @@ func TestHTTPHandler_Renew(t *testing.T) {
 
 				mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// --- Cache invalidation expectations ---
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-123")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("sub-uuid")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -3151,6 +3419,325 @@ func TestHTTPHandler_Renew(t *testing.T) {
 			tt.setupMocks(app)
 
 			req := httptest.NewRequest("POST", "/api/v1/subscriptions/renew", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			assert.Equal(t, tt.expectedStatus, resp.StatusCode)
+
+			if tt.expectedCode != "" {
+				var errResp map[string]interface{}
+				err = json.NewDecoder(resp.Body).Decode(&errResp)
+				require.NoError(t, err)
+				assert.Equal(t, tt.expectedCode, errResp["code"])
+			} else if tt.checkResponse != nil {
+				var response map[string]interface{}
+				err = json.NewDecoder(resp.Body).Decode(&response)
+				require.NoError(t, err)
+				tt.checkResponse(t, response)
+			}
+		})
+	}
+}
+
+// newTestSubscriptionAppForCancel creates a test app with the CancelSubscription route.
+func newTestSubscriptionAppForCancel(t *testing.T, userID string) *testSubscriptionApp {
+	ctrl := gomock.NewController(t)
+
+	mockCache := cacheMocks.NewMockCache(ctrl)
+	mockRepo := mocks.NewMockRepository(ctrl)
+	mockEventPub := mocks.NewMockEventPublisher(ctrl)
+	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
+	mockTx := mocks.NewMockTx(ctrl)
+
+	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(
+		mockRepo,
+		mockEventPub,
+		mockTxStarter,
+		mockCache,
+		discardLogger,
+	)
+
+	httpHandler := NewHTTPHandler(
+		nil, // listPlansHandler
+		nil, // purchaseHandler
+		nil, // getStatusHandler
+		nil, // cancelAutoRenewHandler
+		nil, // enableAutoRenewHandler
+		nil, // renewHandler
+		nil, // adminCreateHandler
+		nil, // adminGetHandler
+		nil, // adminListHandler
+		nil, // adminUpdateHandler
+		adminCancelHandler,
+		nil, // adminExtendHandler
+	)
+
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals("user_id", userID)
+		return c.Next()
+	})
+	app.Patch("/api/v1/admin/subscriptions/:id/cancel", httpHandler.CancelSubscription)
+
+	return &testSubscriptionApp{
+		App:           app,
+		ctrl:          ctrl,
+		mockRepo:      mockRepo,
+		mockEventPub:  mockEventPub,
+		mockTxStarter: mockTxStarter,
+		mockTx:        mockTx,
+		mockCache:     mockCache,
+		httpHandler:   httpHandler,
+	}
+}
+
+func TestHTTPHandler_CancelSubscription(t *testing.T) {
+	tests := []struct {
+		name           string
+		userID         string
+		subID          string
+		setupMocks     func(*testSubscriptionApp)
+		expectedStatus int
+		expectedCode   string
+		checkResponse  func(*testing.T, map[string]interface{})
+	}{
+		{
+			name:   "success",
+			userID: "admin-123",
+			subID:  "550e8400-e29b-41d4-a716-446655440000",
+			setupMocks: func(app *testSubscriptionApp) {
+				sub, _ := domain.NewSubscription("user-456", 1, true)
+				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
+				sub.Status = domain.StatusActive
+				sub.PaymentAmount = 10000
+				sub.StartDate = time.Now().Add(-10 * 24 * time.Hour)
+				sub.EndDate = time.Now().Add(20 * 24 * time.Hour)
+
+				app.mockRepo.EXPECT().
+					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440000").
+					Return(sub, nil)
+
+				app.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(app.mockTx, nil)
+
+				app.mockRepo.EXPECT().
+					Save(gomock.Any(), app.mockTx, gomock.Any()).
+					DoAndReturn(func(_ context.Context, _ pgx.Tx, s *domain.Subscription) (*domain.Subscription, error) {
+						assert.Equal(t, domain.StatusCancelled, s.Status)
+						assert.NotNil(t, s.CancelledAt)
+						return s, nil
+					})
+
+				app.mockEventPub.EXPECT().
+					PublishSubscriptionEvents(gomock.Any(), app.mockTx, gomock.Any()).
+					DoAndReturn(func(_ context.Context, _ pgx.Tx, events ...domain.DomainEvent) error {
+						assert.Len(t, events, 1)
+						assert.Equal(t, "subscription.cancelled", events[0].EventType())
+						return nil
+					})
+
+				app.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
+				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+				// Cache invalidation expectations
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildUserStatusKey("user-456")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					Delete(gomock.Any(), cache.BuildAdminGetKey("550e8400-e29b-41d4-a716-446655440000")).
+					Return(nil)
+				app.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternAdminListAll).
+					Return(nil)
+			},
+			expectedStatus: fiber.StatusOK,
+			expectedCode:   "",
+			checkResponse: func(t *testing.T, resp map[string]interface{}) {
+				data := resp["data"].(map[string]interface{})
+				assert.Equal(t, "550e8400-e29b-41d4-a716-446655440000", data["id"])
+				assert.Equal(t, "cancelled", data["status"])
+				assert.NotNil(t, data["cancelled_at"])
+			},
+		},
+		{
+			name:           "error – missing admin user_id",
+			userID:         "",
+			subID:          "550e8400-e29b-41d4-a716-446655440000",
+			setupMocks:     func(app *testSubscriptionApp) {},
+			expectedStatus: fiber.StatusBadRequest,
+			expectedCode:   "INVALID_USER_ID",
+			checkResponse:  nil,
+		},
+		{
+			name:   "error – invalid subscription ID format",
+			userID: "admin-123",
+			subID:  "not-a-uuid",
+			setupMocks: func(app *testSubscriptionApp) {
+				app.mockRepo.EXPECT().
+					GetByID(gomock.Any(), "not-a-uuid").
+					Return(nil, domain.ErrInvalidSubscriptionID)
+			},
+			expectedStatus: fiber.StatusBadRequest,
+			expectedCode:   "INVALID_SUBSCRIPTION_ID",
+			checkResponse:  nil,
+		},
+		{
+			name:   "error – subscription not found",
+			userID: "admin-123",
+			subID:  "550e8400-e29b-41d4-a716-446655440001",
+			setupMocks: func(app *testSubscriptionApp) {
+				app.mockRepo.EXPECT().
+					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440001").
+					Return(nil, domain.ErrSubscriptionNotFound)
+			},
+			expectedStatus: fiber.StatusNotFound,
+			expectedCode:   "SUBSCRIPTION_NOT_FOUND",
+			checkResponse:  nil,
+		},
+		{
+			name:   "error – subscription not active",
+			userID: "admin-123",
+			subID:  "550e8400-e29b-41d4-a716-446655440000",
+			setupMocks: func(app *testSubscriptionApp) {
+				sub, _ := domain.NewSubscription("user-456", 1, true)
+				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
+				sub.Status = domain.StatusExpired
+
+				app.mockRepo.EXPECT().
+					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440000").
+					Return(sub, nil)
+			},
+			expectedStatus: fiber.StatusBadRequest,
+			expectedCode:   "SUBSCRIPTION_NOT_ACTIVE",
+			checkResponse:  nil,
+		},
+		{
+			name:   "error – BeginTx fails",
+			userID: "admin-123",
+			subID:  "550e8400-e29b-41d4-a716-446655440000",
+			setupMocks: func(app *testSubscriptionApp) {
+				sub, _ := domain.NewSubscription("user-456", 1, true)
+				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
+				sub.Status = domain.StatusActive
+
+				app.mockRepo.EXPECT().
+					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440000").
+					Return(sub, nil)
+
+				app.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(nil, errors.New("connection failed"))
+			},
+			expectedStatus: fiber.StatusInternalServerError,
+			expectedCode:   "INTERNAL_SERVER_ERROR",
+			checkResponse:  nil,
+		},
+		{
+			name:   "error – Save fails",
+			userID: "admin-123",
+			subID:  "550e8400-e29b-41d4-a716-446655440000",
+			setupMocks: func(app *testSubscriptionApp) {
+				sub, _ := domain.NewSubscription("user-456", 1, true)
+				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
+				sub.Status = domain.StatusActive
+
+				app.mockRepo.EXPECT().
+					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440000").
+					Return(sub, nil)
+
+				app.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(app.mockTx, nil)
+
+				app.mockRepo.EXPECT().
+					Save(gomock.Any(), app.mockTx, gomock.Any()).
+					Return(nil, errors.New("db error"))
+
+				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
+			},
+			expectedStatus: fiber.StatusInternalServerError,
+			expectedCode:   "INTERNAL_SERVER_ERROR",
+			checkResponse:  nil,
+		},
+		{
+			name:   "error – PublishSubscriptionEvents fails",
+			userID: "admin-123",
+			subID:  "550e8400-e29b-41d4-a716-446655440000",
+			setupMocks: func(app *testSubscriptionApp) {
+				sub, _ := domain.NewSubscription("user-456", 1, true)
+				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
+				sub.Status = domain.StatusActive
+
+				app.mockRepo.EXPECT().
+					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440000").
+					Return(sub, nil)
+
+				app.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(app.mockTx, nil)
+
+				app.mockRepo.EXPECT().
+					Save(gomock.Any(), app.mockTx, gomock.Any()).
+					Return(sub, nil)
+
+				app.mockEventPub.EXPECT().
+					PublishSubscriptionEvents(gomock.Any(), app.mockTx, gomock.Any()).
+					Return(errors.New("outbox save failed"))
+
+				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
+			},
+			expectedStatus: fiber.StatusInternalServerError,
+			expectedCode:   "INTERNAL_SERVER_ERROR",
+			checkResponse:  nil,
+		},
+		{
+			name:   "error – Commit fails",
+			userID: "admin-123",
+			subID:  "550e8400-e29b-41d4-a716-446655440000",
+			setupMocks: func(app *testSubscriptionApp) {
+				sub, _ := domain.NewSubscription("user-456", 1, true)
+				sub.SetID("550e8400-e29b-41d4-a716-446655440000")
+				sub.Status = domain.StatusActive
+
+				app.mockRepo.EXPECT().
+					GetByID(gomock.Any(), "550e8400-e29b-41d4-a716-446655440000").
+					Return(sub, nil)
+
+				app.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(app.mockTx, nil)
+
+				app.mockRepo.EXPECT().
+					Save(gomock.Any(), app.mockTx, gomock.Any()).
+					Return(sub, nil)
+
+				app.mockEventPub.EXPECT().
+					PublishSubscriptionEvents(gomock.Any(), app.mockTx, gomock.Any()).
+					Return(nil)
+
+				app.mockTx.EXPECT().Commit(gomock.Any()).Return(errors.New("commit failed"))
+				app.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
+			},
+			expectedStatus: fiber.StatusInternalServerError,
+			expectedCode:   "INTERNAL_SERVER_ERROR",
+			checkResponse:  nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := newTestSubscriptionAppForCancel(t, tt.userID)
+			defer app.ctrl.Finish()
+
+			tt.setupMocks(app)
+
+			req := httptest.NewRequest("PATCH", "/api/v1/admin/subscriptions/"+tt.subID+"/cancel", nil)
 			req.Header.Set("Content-Type", "application/json")
 
 			resp, err := app.Test(req)

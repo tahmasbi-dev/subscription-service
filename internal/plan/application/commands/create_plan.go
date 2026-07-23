@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/plan/application"
 	"subscription-service/pkg/logger"
 	"time"
@@ -19,6 +20,7 @@ type CreatePlanHandler struct {
 	repo      domain.Repository
 	eventPub  application.EventPublisher
 	txStarter application.TransactionStarter
+	cache     cache.Cache
 	logger    *slog.Logger
 }
 
@@ -27,12 +29,14 @@ func NewCreatePlanHandler(
 	repo domain.Repository,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *CreatePlanHandler {
 	return &CreatePlanHandler{
 		repo:      repo,
 		eventPub:  eventPub,
 		txStarter: txStarter,
+		cache:     cache,
 		logger:    logger,
 	}
 }
@@ -120,6 +124,8 @@ func (h *CreatePlanHandler) Handle(ctx context.Context, cmd CreatePlanCommand) (
 		return nil, fmt.Errorf("failed to commit tx: %w", err)
 	}
 	log.Info("transaction committed")
+
+	application.InvalidatePlanCache(ctx, h.cache)
 
 	log.Info("plan created successfully",
 		slog.Int64("plan_id", plan.ID),

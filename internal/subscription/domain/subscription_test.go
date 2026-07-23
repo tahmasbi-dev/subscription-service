@@ -98,9 +98,9 @@ func TestDuration(t *testing.T) {
 	})
 
 	t.Run("NewDurationFromPlanType", func(t *testing.T) {
-		assert.Equal(t, 30, NewDurationFromPlanType(planDomain.PlanTypeMonthly).Days)
-		assert.Equal(t, 365, NewDurationFromPlanType(planDomain.PlanTypeYearly).Days)
-		assert.Equal(t, 0, NewDurationFromPlanType(planDomain.PlanType("invalid")).Days)
+		assert.Equal(t, 30, NewDurationFromPlanType(string(planDomain.PlanTypeMonthly)).Days)
+		assert.Equal(t, 365, NewDurationFromPlanType(string(planDomain.PlanTypeYearly)).Days)
+		assert.Equal(t, 0, NewDurationFromPlanType("invalid").Days)
 	})
 
 	t.Run("IsZero", func(t *testing.T) {
@@ -643,4 +643,255 @@ func TestDomainEventConstructors(t *testing.T) {
 		assert.Equal(t, id, e.AggregateID())
 		assert.Equal(t, id, e.SubscriptionID())
 	})
+}
+
+func TestSubscription_SetPaymentTransactionID(t *testing.T) {
+	sub := makeValidSubscription(t)
+	txID := "tx-123"
+	sub.SetPaymentTransactionID(txID)
+	assert.Equal(t, txID, sub.PaymentTransactionID)
+	assert.NotZero(t, sub.UpdatedAt)
+}
+
+func TestSubscription_MarkAsFailed(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		err := sub.MarkAsFailed("payment timeout")
+		require.NoError(t, err)
+		assert.Equal(t, StatusCancelled, sub.Status)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		failed, ok := events[0].(*SubscriptionFailed)
+		require.True(t, ok)
+		assert.Equal(t, "payment timeout", failed.reason)
+	})
+
+	t.Run("fails if not pending", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		err := sub.MarkAsFailed("reason")
+		assert.Error(t, err)
+	})
+}
+
+func TestSubscription_AdminActivate(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		duration := Duration{Days: 30}
+		start := time.Now().Truncate(time.Second)
+		end := start.AddDate(0, 0, 30)
+		err := sub.AdminActivate(duration, start, end, 15000, 10)
+		require.NoError(t, err)
+		assert.Equal(t, StatusActive, sub.Status)
+		assert.Equal(t, start, sub.StartDate)
+		assert.Equal(t, end, sub.EndDate)
+		assert.Equal(t, int64(15000), sub.PaymentAmount)
+		assert.Equal(t, 10, sub.DiscountApplied)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		assert.Equal(t, "subscription.admin_created", events[0].EventType())
+	})
+
+	t.Run("error – payment amount zero", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		duration := Duration{Days: 30}
+		start := time.Now()
+		end := start.AddDate(0, 0, 30)
+		err := sub.AdminActivate(duration, start, end, 0, 0)
+		assert.ErrorIs(t, err, ErrPaymentAmountRequired)
+	})
+
+	t.Run("error – end date before start date", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		duration := Duration{Days: 30}
+		start := time.Now()
+		end := start.AddDate(0, 0, -1)
+		err := sub.AdminActivate(duration, start, end, 100, 0)
+		assert.ErrorIs(t, err, ErrInvalidEndDate)
+	})
+
+	t.Run("error – subscription not pending", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		duration := Duration{Days: 30}
+		start := time.Now()
+		end := start.AddDate(0, 0, 30)
+		err := sub.AdminActivate(duration, start, end, 100, 0)
+		assert.ErrorIs(t, err, ErrInvalidSubscriptionStatus)
+	})
+}
+
+func TestSubscription_AdminExtend(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents()
+
+		originalEnd := sub.EndDate
+		err := sub.AdminExtend(5, "admin-456")
+		require.NoError(t, err)
+		expectedEnd := originalEnd.AddDate(0, 0, 5)
+		assert.Equal(t, expectedEnd, sub.EndDate)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		ext, ok := events[0].(*SubscriptionExtended)
+		require.True(t, ok)
+		assert.Equal(t, 5, ext.Days())
+		assert.Equal(t, "admin-456", ext.UpdatedBy())
+	})
+
+	t.Run("error – zero days", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		err := sub.AdminExtend(0, "admin")
+		assert.ErrorIs(t, err, ErrInvalidDuration)
+	})
+
+	t.Run("error – negative days", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		err := sub.AdminExtend(-5, "admin")
+		assert.ErrorIs(t, err, ErrInvalidDuration)
+	})
+
+	t.Run("error – subscription not active", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		err := sub.AdminExtend(5, "admin")
+		assert.ErrorIs(t, err, ErrSubscriptionNotActive)
+	})
+}
+
+func TestSubscription_AdminUpdatePlan(t *testing.T) {
+	t.Run("success – active subscription", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents()
+
+		err := sub.AdminUpdatePlan(99, "admin")
+		require.NoError(t, err)
+		assert.Equal(t, int64(99), sub.PlanID)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		upd, ok := events[0].(*SubscriptionAdminUpdated)
+		require.True(t, ok)
+		assert.Equal(t, "admin", upd.UpdatedBy())
+	})
+
+	t.Run("success – pending subscription (allowed)", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		err := sub.AdminUpdatePlan(99, "admin")
+		require.NoError(t, err)
+		assert.Equal(t, int64(99), sub.PlanID)
+	})
+
+	t.Run("error – subscription not active or pending", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		sub.Status = StatusExpired
+		err := sub.AdminUpdatePlan(99, "admin")
+		assert.ErrorIs(t, err, ErrSubscriptionNotActive)
+	})
+}
+
+func TestSubscription_AdminUpdateDates(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents()
+
+		newStart := time.Now().Add(-5 * 24 * time.Hour).Truncate(time.Second)
+		newEnd := time.Now().Add(10 * 24 * time.Hour).Truncate(time.Second)
+		err := sub.AdminUpdateDates(newStart, newEnd, "admin")
+		require.NoError(t, err)
+		assert.Equal(t, newStart, sub.StartDate)
+		assert.Equal(t, newEnd, sub.EndDate)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		upd, ok := events[0].(*SubscriptionAdminUpdated)
+		require.True(t, ok)
+		assert.Equal(t, "admin", upd.UpdatedBy())
+	})
+
+	t.Run("error – end date before start date", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		start := time.Now()
+		end := start.Add(-1 * time.Hour)
+		err := sub.AdminUpdateDates(start, end, "admin")
+		assert.ErrorIs(t, err, ErrInvalidEndDate)
+	})
+
+	t.Run("error – subscription not active", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		start := time.Now()
+		end := start.Add(1 * time.Hour)
+		err := sub.AdminUpdateDates(start, end, "admin")
+		assert.ErrorIs(t, err, ErrSubscriptionNotActive)
+	})
+}
+
+func TestSubscription_AdminUpdatePayment(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents()
+
+		err := sub.AdminUpdatePayment(20000, 15, "admin")
+		require.NoError(t, err)
+		assert.Equal(t, int64(20000), sub.PaymentAmount)
+		assert.Equal(t, 15, sub.DiscountApplied)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		upd, ok := events[0].(*SubscriptionAdminUpdated)
+		require.True(t, ok)
+		assert.Equal(t, "admin", upd.UpdatedBy())
+	})
+
+	t.Run("error – zero amount", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		err := sub.AdminUpdatePayment(0, 0, "admin")
+		assert.ErrorIs(t, err, ErrPaymentAmountRequired)
+	})
+
+	t.Run("error – subscription not active", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		err := sub.AdminUpdatePayment(100, 0, "admin")
+		assert.ErrorIs(t, err, ErrSubscriptionNotActive)
+	})
+}
+
+func TestSubscription_AdminUpdateAutoRenew(t *testing.T) {
+	t.Run("success – disable", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		_ = sub.PullEvents()
+
+		err := sub.AdminUpdateAutoRenew(false, "admin")
+		require.NoError(t, err)
+		assert.False(t, sub.AutoRenewEnabled)
+		events := sub.PullEvents()
+		require.Len(t, events, 1)
+		upd, ok := events[0].(*SubscriptionAdminUpdated)
+		require.True(t, ok)
+		assert.Equal(t, "admin", upd.UpdatedBy())
+	})
+
+	t.Run("success – enable", func(t *testing.T) {
+		sub := makeActiveSubscription(t)
+		sub.AutoRenewEnabled = false
+		err := sub.AdminUpdateAutoRenew(true, "admin")
+		require.NoError(t, err)
+		assert.True(t, sub.AutoRenewEnabled)
+	})
+
+	t.Run("error – subscription not active", func(t *testing.T) {
+		sub := makeValidSubscription(t)
+		err := sub.AdminUpdateAutoRenew(false, "admin")
+		assert.ErrorIs(t, err, ErrSubscriptionNotActive)
+	})
+}
+
+func TestSubscription_AddReminderEvent(t *testing.T) {
+	sub := makeActiveSubscription(t)
+	_ = sub.PullEvents()
+
+	sub.AddReminderEvent(3, "Premium Plan", 10)
+	events := sub.PullEvents()
+	require.Len(t, events, 1)
+	reminder, ok := events[0].(*SubscriptionExpiringReminder)
+	require.True(t, ok)
+	assert.Equal(t, 3, reminder.DaysRemaining())
+	assert.Equal(t, "Premium Plan", reminder.PlanTitle())
+	assert.Equal(t, 10, reminder.Discount())
+	assert.Equal(t, sub.ID, reminder.SubscriptionID())
+	assert.Equal(t, sub.UserID, reminder.UserID())
 }

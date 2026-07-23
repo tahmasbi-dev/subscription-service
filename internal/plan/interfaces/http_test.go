@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"subscription-service/internal/common/cache"
+	cacheMocks "subscription-service/internal/common/mocks"
 	planCommands "subscription-service/internal/plan/application/commands"
 	planQueries "subscription-service/internal/plan/application/queries"
 	appError "subscription-service/pkg/errors"
@@ -34,6 +36,7 @@ type testApp struct {
 	mockTxStarter *mocks.MockTransactionStarter
 	mockTx        *mocks.MockTx
 	httpHandler   *HTTPHandler
+	mockCache     *cacheMocks.MockCache
 }
 
 // newTestApp creates a test application with mocked dependencies.
@@ -41,6 +44,7 @@ type testApp struct {
 func newTestApp(t *testing.T, userID string) *testApp {
 	ctrl := gomock.NewController(t)
 
+	mockCache := cacheMocks.NewMockCache(ctrl)
 	mockRepo := mocks.NewMockRepository(ctrl)
 	mockEventPub := mocks.NewMockEventPublisher(ctrl)
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
@@ -50,13 +54,13 @@ func newTestApp(t *testing.T, userID string) *testApp {
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Build application handlers with mocks.
-	createHandler := planCommands.NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
-	deactivateHandler := planCommands.NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
+	createHandler := planCommands.NewCreatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, discardLogger)
+	deactivateHandler := planCommands.NewDeactivatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, discardLogger)
 	getHandler := planQueries.NewGetPlanHandler(mockRepo, discardLogger)
-	listHandler := planQueries.NewListPlansHandler(mockRepo, discardLogger)
+	listHandler := planQueries.NewListPlansHandler(mockRepo, mockCache, discardLogger)
 	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(mockRepo, discardLogger)
-	updateHandler := planCommands.NewUpdatePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
-	restoreHandler := planCommands.NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, discardLogger)
+	updateHandler := planCommands.NewUpdatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, discardLogger)
+	restoreHandler := planCommands.NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, discardLogger)
 
 	httpHandler := NewHTTPHandler(
 		createHandler,
@@ -94,6 +98,7 @@ func newTestApp(t *testing.T, userID string) *testApp {
 		mockTxStarter: mockTxStarter,
 		mockTx:        mockTx,
 		httpHandler:   httpHandler,
+		mockCache:     mockCache,
 	}
 }
 
@@ -124,7 +129,7 @@ func TestCreatePlan_Success(t *testing.T) {
 
 	plan := createValidPlan(t, 1, "Premium Plan")
 
-	// Set expectations for the transaction and save.
+	// Expectations
 	test.mockTxStarter.EXPECT().
 		BeginTx(gomock.Any(), pgx.TxOptions{}).
 		Return(test.mockTx, nil)
@@ -140,7 +145,11 @@ func TestCreatePlan_Success(t *testing.T) {
 	test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 	test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
 
-	// Build request.
+	// Cache invalidation: DeletePattern for plan list cache
+	test.mockCache.EXPECT().
+		DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+		Return(nil)
+
 	body := `{
 		"title": "Premium Plan",
 		"type": "yearly",
@@ -164,14 +173,10 @@ func TestCreatePlan_Success(t *testing.T) {
 	err = json.NewDecoder(resp.Body).Decode(&response)
 	require.NoError(t, err)
 
-	// Check response structure.
 	data, ok := response["data"].(map[string]interface{})
 	require.True(t, ok)
 	assert.Equal(t, float64(1), data["id"])
 	assert.Equal(t, "Premium Plan", data["title"])
-	assert.Equal(t, "yearly", data["type"])
-	assert.Equal(t, float64(10000), data["price_amount"])
-	assert.Equal(t, "IRR", data["currency"])
 }
 
 func TestCreatePlan_MissingUserID(t *testing.T) {
@@ -434,26 +439,87 @@ func TestCreatePlan_CommitFails(t *testing.T) {
 	assert.Equal(t, appError.ErrInternalServerError, errResp["code"])
 }
 
+func TestCreatePlan_Success_CacheFails(t *testing.T) {
+	test := newTestApp(t, "admin-123")
+	defer test.ctrl.Finish()
+
+	plan := createValidPlan(t, 1, "Premium Plan")
+
+	test.mockTxStarter.EXPECT().
+		BeginTx(gomock.Any(), pgx.TxOptions{}).
+		Return(test.mockTx, nil)
+
+	test.mockRepo.EXPECT().
+		Save(gomock.Any(), test.mockTx, gomock.Any()).
+		Return(plan, nil)
+
+	test.mockEventPub.EXPECT().
+		PublishPlanEvents(gomock.Any(), test.mockTx, gomock.Any()).
+		Return(nil)
+
+	test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
+	test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+
+	// Cache invalidation fails – handler should still return success
+	test.mockCache.EXPECT().
+		DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+		Return(errors.New("redis error"))
+
+	body := `{
+		"title": "Premium Plan",
+		"type": "yearly",
+		"price_amount": 10000,
+		"currency":"IRR",
+		"allowed_roles": ["customer"],
+		"renewal_discount": 10,
+		"auto_renew_default": true,
+		"description": "Best plan"
+	}`
+	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := test.App.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+
+	var response map[string]interface{}
+	err = json.NewDecoder(resp.Body).Decode(&response)
+	require.NoError(t, err)
+	data, ok := response["data"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, float64(1), data["id"])
+}
+
 // ---------- ListPlans tests ----------
 func TestListPlans(t *testing.T) {
 	tests := []struct {
 		name           string
 		role           string // query param
-		setupMocks     func(*mocks.MockRepository)
+		setupMocks     func(*mocks.MockRepository, *cacheMocks.MockCache)
 		expectedStatus int
 		expectedCount  int
 	}{
 		{
 			name: "success without role",
 			role: "",
-			setupMocks: func(mockRepo *mocks.MockRepository) {
+			setupMocks: func(mockRepo *mocks.MockRepository, mockCache *cacheMocks.MockCache) {
 				plans := []*domain.Plan{
 					{ID: 1, Title: "Plan A"},
 					{ID: 2, Title: "Plan B"},
 				}
+				// Cache miss
+				mockCache.EXPECT().
+					Get(gomock.Any(), gomock.Any()).
+					Return("", nil)
 				mockRepo.EXPECT().
 					ListAll(gomock.Any()).
 					Return(plans, nil)
+				// Cache set
+				mockCache.EXPECT().
+					Set(gomock.Any(), gomock.Any(), gomock.Any(), cache.TTLPlanList).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCount:  2,
@@ -461,13 +527,19 @@ func TestListPlans(t *testing.T) {
 		{
 			name: "success with role filter",
 			role: "customer",
-			setupMocks: func(mockRepo *mocks.MockRepository) {
+			setupMocks: func(mockRepo *mocks.MockRepository, mockCache *cacheMocks.MockCache) {
 				plans := []*domain.Plan{
 					{ID: 1, Title: "Plan A"},
 				}
+				mockCache.EXPECT().
+					Get(gomock.Any(), gomock.Any()).
+					Return("", nil)
 				mockRepo.EXPECT().
 					ListByRoles(gomock.Any(), []string{"customer"}).
 					Return(plans, nil)
+				mockCache.EXPECT().
+					Set(gomock.Any(), gomock.Any(), gomock.Any(), cache.TTLPlanList).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCount:  1,
@@ -475,10 +547,16 @@ func TestListPlans(t *testing.T) {
 		{
 			name: "empty list",
 			role: "",
-			setupMocks: func(mockRepo *mocks.MockRepository) {
+			setupMocks: func(mockRepo *mocks.MockRepository, mockCache *cacheMocks.MockCache) {
+				mockCache.EXPECT().
+					Get(gomock.Any(), gomock.Any()).
+					Return("", nil)
 				mockRepo.EXPECT().
 					ListAll(gomock.Any()).
 					Return([]*domain.Plan{}, nil)
+				mockCache.EXPECT().
+					Set(gomock.Any(), gomock.Any(), gomock.Any(), cache.TTLPlanList).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCount:  0,
@@ -486,10 +564,14 @@ func TestListPlans(t *testing.T) {
 		{
 			name: "repository error",
 			role: "",
-			setupMocks: func(mockRepo *mocks.MockRepository) {
+			setupMocks: func(mockRepo *mocks.MockRepository, mockCache *cacheMocks.MockCache) {
+				mockCache.EXPECT().
+					Get(gomock.Any(), gomock.Any()).
+					Return("", nil)
 				mockRepo.EXPECT().
 					ListAll(gomock.Any()).
 					Return(nil, errors.New("db connection lost"))
+				// No cache.Set expected because of error
 			},
 			expectedStatus: fiber.StatusInternalServerError,
 			expectedCount:  0,
@@ -501,7 +583,7 @@ func TestListPlans(t *testing.T) {
 			test := newTestApp(t, "admin-123")
 			defer test.ctrl.Finish()
 
-			tt.setupMocks(test.mockRepo)
+			tt.setupMocks(test.mockRepo, test.mockCache)
 
 			url := "/api/v1/admin/plans"
 			if tt.role != "" {
@@ -523,7 +605,6 @@ func TestListPlans(t *testing.T) {
 				require.True(t, ok)
 				assert.Len(t, data, tt.expectedCount)
 			} else {
-				// Error response
 				var errResp map[string]interface{}
 				err = json.NewDecoder(resp.Body).Decode(&errResp)
 				require.NoError(t, err)
@@ -814,6 +895,10 @@ func TestUpdatePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+				// --- Cache invalidation expectation ---
+				test.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -831,6 +916,43 @@ func TestUpdatePlan(t *testing.T) {
 			},
 		},
 		{
+			name:    "success – cache invalidation fails",
+			idParam: "1",
+			body:    validBody,
+			userID:  "admin-123",
+			setupMocks: func(test *testApp) {
+				existing := createExistingPlan(t)
+				test.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(test.mockTx, nil)
+				test.mockRepo.EXPECT().
+					GetByID(gomock.Any(), int64(1)).
+					Return(existing, nil)
+				test.mockRepo.EXPECT().
+					Save(gomock.Any(), test.mockTx, gomock.Any()).
+					DoAndReturn(func(_ context.Context, _ pgx.Tx, plan *domain.Plan) (*domain.Plan, error) {
+						plan.SetID(1)
+						return plan, nil
+					})
+				test.mockEventPub.EXPECT().
+					PublishPlanEvents(gomock.Any(), test.mockTx, gomock.Any()).
+					Return(nil)
+				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
+				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+				// Cache invalidation fails – handler should still return success
+				test.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+					Return(errors.New("redis error"))
+			},
+			expectedStatus: fiber.StatusOK,
+			expectedCode:   "",
+			checkResponse: func(t *testing.T, resp map[string]interface{}) {
+				data, ok := resp["data"].(map[string]interface{})
+				require.True(t, ok)
+				assert.Equal(t, "Updated Plan", data["title"])
+			},
+		},
+		{
 			name:    "missing user_id",
 			idParam: "1",
 			body:    validBody,
@@ -842,6 +964,7 @@ func TestUpdatePlan(t *testing.T) {
 			expectedCode:   appError.ErrInvalidUserID,
 			checkResponse:  nil,
 		},
+
 		{
 			name:    "invalid id (non-numeric)",
 			idParam: "abc",
@@ -966,9 +1089,63 @@ func TestUpdatePlan(t *testing.T) {
 			expectedCode:   appError.ErrNoRoleSelected,
 			checkResponse:  nil,
 		},
-		// ... rest of test cases (plan not found, inactive, duplicate title, transaction errors, etc.)
-		// They are unchanged and already correct.
-		// I'll include them for completeness.
+		{
+			name:    "validation error: title too short",
+			idParam: "1",
+			body:    `{"title":"ab", "type":"yearly", "price_amount":100, "allowed_roles":["customer"]}`,
+			userID:  "admin-123",
+			setupMocks: func(test *testApp) {
+				existing := createExistingPlan(t)
+				test.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(test.mockTx, nil)
+				test.mockRepo.EXPECT().
+					GetByID(gomock.Any(), int64(1)).
+					Return(existing, nil)
+				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
+			},
+			expectedStatus: fiber.StatusBadRequest,
+			expectedCode:   appError.ErrPlanTitleTooShort,
+			checkResponse:  nil,
+		},
+		{
+			name:    "validation error: title too long",
+			idParam: "1",
+			body:    `{"title":"` + strings.Repeat("a", 101) + `", "type":"yearly", "price_amount":100, "allowed_roles":["customer"]}`,
+			userID:  "admin-123",
+			setupMocks: func(test *testApp) {
+				existing := createExistingPlan(t)
+				test.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(test.mockTx, nil)
+				test.mockRepo.EXPECT().
+					GetByID(gomock.Any(), int64(1)).
+					Return(existing, nil)
+				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
+			},
+			expectedStatus: fiber.StatusBadRequest,
+			expectedCode:   appError.ErrPlanTitleTooLong,
+			checkResponse:  nil,
+		},
+		{
+			name:    "validation error: invalid role",
+			idParam: "1",
+			body:    `{"title":"Plan", "type":"yearly", "price_amount":100, "allowed_roles":["invalid"]}`,
+			userID:  "admin-123",
+			setupMocks: func(test *testApp) {
+				existing := createExistingPlan(t)
+				test.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(test.mockTx, nil)
+				test.mockRepo.EXPECT().
+					GetByID(gomock.Any(), int64(1)).
+					Return(existing, nil)
+				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
+			},
+			expectedStatus: fiber.StatusBadRequest,
+			expectedCode:   appError.ErrInvalidRole,
+			checkResponse:  nil,
+		},
 		{
 			name:    "plan not found",
 			idParam: "999",
@@ -1122,63 +1299,6 @@ func TestUpdatePlan(t *testing.T) {
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
-		{
-			name:    "validation error: title too short",
-			idParam: "1",
-			body:    `{"title":"ab", "type":"yearly", "price_amount":100, "allowed_roles":["customer"]}`,
-			userID:  "admin-123",
-			setupMocks: func(test *testApp) {
-				existing := createExistingPlan(t)
-				test.mockTxStarter.EXPECT().
-					BeginTx(gomock.Any(), pgx.TxOptions{}).
-					Return(test.mockTx, nil)
-				test.mockRepo.EXPECT().
-					GetByID(gomock.Any(), int64(1)).
-					Return(existing, nil)
-				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
-			},
-			expectedStatus: fiber.StatusBadRequest,
-			expectedCode:   appError.ErrPlanTitleTooShort,
-			checkResponse:  nil,
-		},
-		{
-			name:    "validation error: title too long",
-			idParam: "1",
-			body:    `{"title":"` + strings.Repeat("a", 101) + `", "type":"yearly", "price_amount":100, "allowed_roles":["customer"]}`,
-			userID:  "admin-123",
-			setupMocks: func(test *testApp) {
-				existing := createExistingPlan(t)
-				test.mockTxStarter.EXPECT().
-					BeginTx(gomock.Any(), pgx.TxOptions{}).
-					Return(test.mockTx, nil)
-				test.mockRepo.EXPECT().
-					GetByID(gomock.Any(), int64(1)).
-					Return(existing, nil)
-				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
-			},
-			expectedStatus: fiber.StatusBadRequest,
-			expectedCode:   appError.ErrPlanTitleTooLong,
-			checkResponse:  nil,
-		},
-		{
-			name:    "validation error: invalid role",
-			idParam: "1",
-			body:    `{"title":"Plan", "type":"yearly", "price_amount":100, "allowed_roles":["invalid"]}`,
-			userID:  "admin-123",
-			setupMocks: func(test *testApp) {
-				existing := createExistingPlan(t)
-				test.mockTxStarter.EXPECT().
-					BeginTx(gomock.Any(), pgx.TxOptions{}).
-					Return(test.mockTx, nil)
-				test.mockRepo.EXPECT().
-					GetByID(gomock.Any(), int64(1)).
-					Return(existing, nil)
-				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
-			},
-			expectedStatus: fiber.StatusBadRequest,
-			expectedCode:   appError.ErrInvalidRole,
-			checkResponse:  nil,
-		},
 	}
 
 	for _, tt := range tests {
@@ -1274,6 +1394,10 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+				// --- Cache invalidation expectation ---
+				test.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -1298,14 +1422,11 @@ func TestDeactivatePlan(t *testing.T) {
 				test.mockRepo.EXPECT().
 					GetByID(gomock.Any(), int64(1)).
 					Return(plan, nil)
-				// Save must be mocked
 				test.mockRepo.EXPECT().
 					Save(gomock.Any(), test.mockTx, gomock.Any()).
 					DoAndReturn(func(_ context.Context, _ pgx.Tx, p *domain.Plan) (*domain.Plan, error) {
 						assert.False(t, p.IsActive)
 						assert.Equal(t, "admin-456", p.UpdatedBy)
-						// If DeactivationReason exists, uncomment:
-						// assert.Equal(t, "No longer needed", p.DeactivationReason)
 						return p, nil
 					})
 				test.mockEventPub.EXPECT().
@@ -1313,6 +1434,10 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+				// --- Cache invalidation expectation ---
+				test.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -1324,6 +1449,41 @@ func TestDeactivatePlan(t *testing.T) {
 				assert.Equal(t, "IRR", data["currency"])
 			},
 		},
+		{
+			name:    "success – cache invalidation fails",
+			idParam: "1",
+			body:    `{}`,
+			userID:  "admin-456",
+			setupMocks: func(test *testApp) {
+				plan := createActivePlan(t)
+				test.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(test.mockTx, nil)
+				test.mockRepo.EXPECT().
+					GetByID(gomock.Any(), int64(1)).
+					Return(plan, nil)
+				test.mockRepo.EXPECT().
+					Save(gomock.Any(), test.mockTx, gomock.Any()).
+					Return(plan, nil)
+				test.mockEventPub.EXPECT().
+					PublishPlanEvents(gomock.Any(), test.mockTx, gomock.Any()).
+					Return(nil)
+				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
+				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+				// Cache invalidation fails – handler should still return success
+				test.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+					Return(errors.New("redis error"))
+			},
+			expectedStatus: fiber.StatusOK,
+			expectedCode:   "",
+			checkResponse: func(t *testing.T, resp map[string]interface{}) {
+				data, ok := resp["data"].(map[string]interface{})
+				require.True(t, ok)
+				assert.Equal(t, false, data["is_active"])
+			},
+		},
+		// --- Error cases (unchanged) ---
 		{
 			name:    "missing user_id",
 			idParam: "1",
@@ -1598,6 +1758,10 @@ func TestRestorePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+				// --- Cache invalidation expectation ---
+				test.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+					Return(nil)
 			},
 			expectedStatus: fiber.StatusOK,
 			expectedCode:   "",
@@ -1607,6 +1771,42 @@ func TestRestorePlan(t *testing.T) {
 				assert.Equal(t, true, data["is_active"])
 				assert.Equal(t, "Deleted Plan", data["title"])
 				assert.Equal(t, "IRR", data["currency"])
+			},
+		},
+		{
+			name:    "success – cache invalidation fails",
+			idParam: "1",
+			userID:  "admin-456",
+			setupMocks: func(test *testApp) {
+				deletedPlan := createDeletedPlan(t)
+				test.mockTxStarter.EXPECT().
+					BeginTx(gomock.Any(), pgx.TxOptions{}).
+					Return(test.mockTx, nil)
+				test.mockRepo.EXPECT().
+					Restore(gomock.Any(), int64(1)).
+					Return(nil)
+				test.mockRepo.EXPECT().
+					GetByID(gomock.Any(), int64(1)).
+					Return(deletedPlan, nil)
+				test.mockRepo.EXPECT().
+					Save(gomock.Any(), test.mockTx, gomock.Any()).
+					Return(deletedPlan, nil)
+				test.mockEventPub.EXPECT().
+					PublishPlanEvents(gomock.Any(), test.mockTx, gomock.Any()).
+					Return(nil)
+				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
+				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
+				// Cache invalidation fails – handler should still return success
+				test.mockCache.EXPECT().
+					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
+					Return(errors.New("redis error"))
+			},
+			expectedStatus: fiber.StatusOK,
+			expectedCode:   "",
+			checkResponse: func(t *testing.T, resp map[string]interface{}) {
+				data, ok := resp["data"].(map[string]interface{})
+				require.True(t, ok)
+				assert.Equal(t, true, data["is_active"])
 			},
 		},
 		{

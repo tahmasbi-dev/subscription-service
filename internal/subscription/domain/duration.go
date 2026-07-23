@@ -28,3 +28,14 @@ func (d Duration) String() string {
 	}
 	return fmt.Sprintf("%d days", d.Days)
 }
+
+func NewDurationFromPlanType(t string) Duration {
+	switch t {
+	case "monthly":
+		return Duration{Days: 30}
+	case "yearly":
+		return Duration{Days: 365}
+	default:
+		return Duration{Days: 0}
+	}
+}

@@ -45,12 +45,12 @@ type HandlersResult struct {
 // ProvideHandlers creates all HTTP handlers.
 func ProvideHandlers(params HandlersParams) HandlersResult {
 	// plan handlers
-	createPlanHandler := planCommands.NewCreatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
-	updatePlanHandler := planCommands.NewUpdatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
-	deactivatePlanHandler := planCommands.NewDeactivatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
-	restoreHandler := planCommands.NewRestorePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Log)
+	createPlanHandler := planCommands.NewCreatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Cache, params.Log)
+	updatePlanHandler := planCommands.NewUpdatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Cache, params.Log)
+	deactivatePlanHandler := planCommands.NewDeactivatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Cache, params.Log)
+	restoreHandler := planCommands.NewRestorePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Cache, params.Log)
 	getPlanHandler := planQueries.NewGetPlanHandler(params.PlanRepo, params.Log)
-	listPlanHandler := planQueries.NewListPlansHandler(params.PlanRepo, params.Log)
+	listPlanHandler := planQueries.NewListPlansHandler(params.PlanRepo, params.Cache, params.Log)
 	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(params.PlanRepo, params.Log)
 
 	planHTTP := planInterfaces.NewHTTPHandler(

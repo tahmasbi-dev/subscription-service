@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/plan/application"
 	"subscription-service/pkg/logger"
 
@@ -18,6 +19,7 @@ type RestorePlanHandler struct {
 	repo      domain.Repository
 	eventPub  application.EventPublisher
 	txStarter application.TransactionStarter
+	cache     cache.Cache
 	logger    *slog.Logger
 }
 
@@ -26,12 +28,14 @@ func NewRestorePlanHandler(
 	repo domain.Repository,
 	eventPub application.EventPublisher,
 	txStarter application.TransactionStarter,
+	cache cache.Cache,
 	logger *slog.Logger,
 ) *RestorePlanHandler {
 	return &RestorePlanHandler{
 		repo:      repo,
 		eventPub:  eventPub,
 		txStarter: txStarter,
+		cache:     cache,
 		logger:    logger,
 	}
 }
@@ -110,6 +114,8 @@ func (h *RestorePlanHandler) Handle(ctx context.Context, cmd RestorePlanCommand)
 		return nil, fmt.Errorf("failed to commit tx: %w", err)
 	}
 
+	application.InvalidatePlanCache(ctx, h.cache)
+	
 	log.Info("plan restored successfully", slog.Int64("plan_id", updated.ID))
 
 	resp := application.ToPlanResponse(plan)

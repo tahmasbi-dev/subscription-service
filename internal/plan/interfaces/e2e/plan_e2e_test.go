@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"strings"
+	"subscription-service/internal/infrastructure/redis"
 	planCommands "subscription-service/internal/plan/application/commands"
 	planQueries "subscription-service/internal/plan/application/queries"
 	appError "subscription-service/pkg/errors"
@@ -50,6 +51,9 @@ func newTestApp(t *testing.T) *testApp {
 	outboxRepo := outbox.NewOutboxRepository(queries)
 	txStarter := database.NewPoolTxStarter(pool)
 
+	redisClient := testutil.SetupRedis(t)
+	redisCache := redis.NewRedisCache(redisClient)
+
 	// 2. Discard logger to keep test output clean.
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -57,13 +61,13 @@ func newTestApp(t *testing.T) *testApp {
 	outboxAdapter := planInfra.NewOutboxAdapter(outboxRepo)
 
 	// 4. Build application handlers.
-	createHandler := planCommands.NewCreatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
-	updateHandler := planCommands.NewUpdatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
-	deactivateHandler := planCommands.NewDeactivatePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
+	createHandler := planCommands.NewCreatePlanHandler(repo, outboxAdapter, txStarter, redisCache, discardLogger)
+	updateHandler := planCommands.NewUpdatePlanHandler(repo, outboxAdapter, txStarter, redisCache, discardLogger)
+	deactivateHandler := planCommands.NewDeactivatePlanHandler(repo, outboxAdapter, txStarter, redisCache, discardLogger)
 	getHandler := planQueries.NewGetPlanHandler(repo, discardLogger)
-	listHandler := planQueries.NewListPlansHandler(repo, discardLogger)
+	listHandler := planQueries.NewListPlansHandler(repo, redisCache, discardLogger)
 	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(repo, discardLogger)
-	restoreHandler := planCommands.NewRestorePlanHandler(repo, outboxAdapter, txStarter, discardLogger)
+	restoreHandler := planCommands.NewRestorePlanHandler(repo, outboxAdapter, txStarter, redisCache, discardLogger)
 
 	httpHandler := planInterfaces.NewHTTPHandler(
 		createHandler,
@@ -143,7 +147,7 @@ func TestPlanE2E_CreatePlan(t *testing.T) {
 		require.NoError(t, err)
 
 		data := response["data"].(map[string]interface{})
-		assert.Equal(t, "e2e plan", data["title"])
+		assert.Equal(t, "E2E Plan", data["title"])
 		assert.Equal(t, float64(10000), data["price_amount"])
 		assert.Equal(t, "IRR", data["currency"])
 		assert.Equal(t, true, data["is_active"])
@@ -159,7 +163,7 @@ func TestPlanE2E_CreatePlan(t *testing.T) {
 		var title string
 		err = ta.pool.QueryRow(ctx, "SELECT title FROM plan WHERE id=$1 AND deleted_at IS NULL", planID).Scan(&title)
 		require.NoError(t, err)
-		assert.Equal(t, "e2e plan", title)
+		assert.Equal(t, "E2E Plan", title)
 	})
 
 	t.Run("duplicate title returns 409", func(t *testing.T) {
@@ -244,7 +248,7 @@ func TestPlanE2E_GetPlan(t *testing.T) {
 
 		data := response["data"].(map[string]interface{})
 		assert.Equal(t, planID, int64(data["id"].(float64)))
-		assert.Equal(t, "get me", data["title"])
+		assert.Equal(t, "Get Me", data["title"])
 	})
 
 	t.Run("not found returns 404", func(t *testing.T) {

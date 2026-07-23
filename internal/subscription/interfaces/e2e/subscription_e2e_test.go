@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"subscription-service/internal/infrastructure/redis"
 	planCommands "subscription-service/internal/plan/application/commands"
 	planQueries "subscription-service/internal/plan/application/queries"
 	subCommands "subscription-service/internal/subscription/application/commands"
@@ -52,7 +53,6 @@ func newTestApp(t *testing.T, paymentGateway subApp.PaymentGateway) *testApp {
 	planRepo := planInfra.NewPlanRepository(queries)
 	subRepo := subInfra.NewSubscriptionRepo(queries)
 	outboxRepo := outbox.NewOutboxRepository(queries)
-	txStarter := database.NewPoolTxStarter(pool)
 	planReader := subInfra.NewPlanReaderAdapter(planRepo)
 	subOutbox := subInfra.NewOutboxAdapter(outboxRepo)
 	poolTxStarter := database.NewPoolTxStarter(pool)
@@ -62,20 +62,23 @@ func newTestApp(t *testing.T, paymentGateway subApp.PaymentGateway) *testApp {
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	outboxAdapter := planInfra.NewOutboxAdapter(outboxRepo)
 
-	createHandler := planCommands.NewCreatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
-	updateHandler := planCommands.NewUpdatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
-	deactivateHandler := planCommands.NewDeactivatePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
-	getHandler := planQueries.NewGetPlanHandler(planRepo, discardLogger)
-	listHandler := planQueries.NewListPlansHandler(planRepo, discardLogger)
-	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(planRepo, discardLogger)
-	restoreHandler := planCommands.NewRestorePlanHandler(planRepo, outboxAdapter, txStarter, discardLogger)
+	redisClient := testutil.SetupRedis(t)
+	redisCache := redis.NewRedisCache(redisClient)
 
-	adminCreateHandler := subCommands.NewAdminCreateSubscriptionHandler(planReader, subRepo, subOutbox, poolTxStarter, log)
-	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(planReader, subRepo, log)
-	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(subRepo, log)
-	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReader, subRepo, log, subOutbox, poolTxStarter)
-	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(subRepo, subOutbox, poolTxStarter, log)
-	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(subRepo, subOutbox, poolTxStarter, log)
+	createHandler := planCommands.NewCreatePlanHandler(planRepo, outboxAdapter, poolTxStarter, redisCache, discardLogger)
+	updateHandler := planCommands.NewUpdatePlanHandler(planRepo, outboxAdapter, poolTxStarter, redisCache, discardLogger)
+	deactivateHandler := planCommands.NewDeactivatePlanHandler(planRepo, outboxAdapter, poolTxStarter, redisCache, discardLogger)
+	getHandler := planQueries.NewGetPlanHandler(planRepo, discardLogger)
+	listHandler := planQueries.NewListPlansHandler(planRepo, redisCache, discardLogger)
+	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(planRepo, discardLogger)
+	restoreHandler := planCommands.NewRestorePlanHandler(planRepo, outboxAdapter, poolTxStarter, redisCache, discardLogger)
+
+	adminCreateHandler := subCommands.NewAdminCreateSubscriptionHandler(planReader, subRepo, subOutbox, poolTxStarter, redisCache, log)
+	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(planReader, redisCache, subRepo, log)
+	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(subRepo, redisCache, log)
+	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReader, subRepo, log, subOutbox, poolTxStarter, redisCache)
+	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(subRepo, subOutbox, poolTxStarter, redisCache, log)
+	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(subRepo, subOutbox, poolTxStarter, redisCache, log)
 
 	planHTTP := planInterfaces.NewHTTPHandler(
 		createHandler,
@@ -96,15 +99,16 @@ func newTestApp(t *testing.T, paymentGateway subApp.PaymentGateway) *testApp {
 			poolTxStarter,
 			paymentGateway,
 			subOutbox,
+			redisCache,
 			log,
 		)
 	}
-	getSubscriptionStatus := subQueries.NewGetSubscriptionStatusHandler(subRepo, planReader, log)
-	enableAutoRewnew := subCommands.NewEnableAutoRenewHandler(subRepo, subOutbox, txStarter, log)
-	cancelAutoRenew := subCommands.NewCancelAutoRenewHandler(subRepo, subOutbox, txStarter, log)
-	renew := subCommands.NewRenewSubscriptionHandler(planReader, subRepo, txStarter, paymentGateway, subOutbox, log)
+	getSubscriptionStatus := subQueries.NewGetSubscriptionStatusHandler(subRepo, planReader, redisCache, log)
+	enableAutoRewnew := subCommands.NewEnableAutoRenewHandler(subRepo, subOutbox, poolTxStarter, redisCache, log)
+	cancelAutoRenew := subCommands.NewCancelAutoRenewHandler(subRepo, subOutbox, poolTxStarter, redisCache, log)
+	renew := subCommands.NewRenewSubscriptionHandler(planReader, subRepo, poolTxStarter, paymentGateway, subOutbox, redisCache, log)
 	// Subscription handlers
-	subListPlansHandler := subQueries.NewListPlansHandler(planReader, discardLogger)
+	subListPlansHandler := subQueries.NewListPlansHandler(planReader, redisCache, discardLogger)
 	subHTTP := subInterfaces.NewHTTPHandler(subListPlansHandler, purchaseHandler, getSubscriptionStatus, cancelAutoRenew, enableAutoRewnew, renew, adminCreateHandler, adminGetHandler, adminListHandler, adminUpdateHandler, adminCancelHandler, adminExtendHandler)
 
 	app := fiber.New()
@@ -157,7 +161,7 @@ func (ta *testApp) createPlan(t *testing.T, title, planType string, price int64,
 		"allowed_roles":      roles,
 		"renewal_discount":   0,
 		"auto_renew_default": true,
-		"description":        "test plan",
+		"description":        "Test Plan",
 	}
 	jsonBody, _ := json.Marshal(body)
 	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(string(jsonBody)))
@@ -213,7 +217,7 @@ func TestSubscriptionE2E_ListPlans(t *testing.T) {
 		assert.Len(t, data, 2)
 		titles := extractTitles(data)
 		// Titles are lowercased in response
-		assert.ElementsMatch(t, []string{"plan a", "plan c"}, titles)
+		assert.ElementsMatch(t, []string{"Plan A", "Plan C"}, titles)
 	})
 
 	// --- Test case: seller_real role sees Plan B ---
@@ -233,7 +237,7 @@ func TestSubscriptionE2E_ListPlans(t *testing.T) {
 		data := response["data"].([]interface{})
 		assert.Len(t, data, 1)
 		titles := extractTitles(data)
-		assert.ElementsMatch(t, []string{"plan b"}, titles)
+		assert.ElementsMatch(t, []string{"Plan B"}, titles)
 	})
 
 	// --- Test case: multiple roles (customer, seller_corp) ---
@@ -253,7 +257,7 @@ func TestSubscriptionE2E_ListPlans(t *testing.T) {
 		data := response["data"].([]interface{})
 		assert.Len(t, data, 2)
 		titles := extractTitles(data)
-		assert.ElementsMatch(t, []string{"plan a", "plan c"}, titles)
+		assert.ElementsMatch(t, []string{"Plan A", "Plan C"}, titles)
 	})
 
 	// --- Test case: admin role (no plans with admin role) ---
@@ -312,7 +316,7 @@ func TestPurchase_E2E(t *testing.T) {
 			"allowed_roles":      roles,
 			"renewal_discount":   0,
 			"auto_renew_default": true,
-			"description":        "test plan",
+			"description":        "Test Plan",
 		}
 		jsonBody, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(string(jsonBody)))
@@ -595,7 +599,7 @@ func TestGetStatus_E2E(t *testing.T) {
 			"allowed_roles":      roles,
 			"renewal_discount":   0,
 			"auto_renew_default": true,
-			"description":        "test plan",
+			"description":        "Test Plan",
 		}
 		jsonBody, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(string(jsonBody)))
@@ -671,7 +675,7 @@ func TestGetStatus_E2E(t *testing.T) {
 		assert.Equal(t, true, data["has_subscription"])
 		assert.Equal(t, subID, data["id"])
 		assert.Equal(t, "active", data["status"])
-		assert.Equal(t, "test plan", data["plan_title"])
+		assert.Equal(t, "Test Plan", data["plan_title"])
 		assert.Equal(t, false, data["auto_renew_enabled"])
 		assert.Equal(t, float64(1000), data["payment_amount"])
 		assert.True(t, data["is_active"].(bool))
@@ -821,7 +825,7 @@ func TestCancelAutoRenew_E2E(t *testing.T) {
 			"allowed_roles":      roles,
 			"renewal_discount":   0,
 			"auto_renew_default": true,
-			"description":        "test plan",
+			"description":        "Test Plan",
 		}
 		jsonBody, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(string(jsonBody)))
@@ -967,7 +971,7 @@ func TestEnableAutoRenew_E2E(t *testing.T) {
 			"allowed_roles":      roles,
 			"renewal_discount":   0,
 			"auto_renew_default": true,
-			"description":        "test plan",
+			"description":        "Test Plan",
 		}
 		jsonBody, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(string(jsonBody)))
@@ -1119,7 +1123,7 @@ func TestRenew_E2E(t *testing.T) {
 			"allowed_roles":      roles,
 			"renewal_discount":   0,
 			"auto_renew_default": true,
-			"description":        "test plan",
+			"description":        "Test Plan",
 		}
 		jsonBody, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(string(jsonBody)))

@@ -16,5 +16,5 @@ swag:
 	swag init -g cmd/api/main.go
 
 run:
-
+	go run .\cmd\api\main.go
 #migrate create -ext sql -dir migrations -seq <migration_name>

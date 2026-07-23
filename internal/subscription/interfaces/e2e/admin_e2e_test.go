@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"subscription-service/internal/infrastructure/redis"
 	"subscription-service/internal/plan/application/commands"
 	planQueries "subscription-service/internal/plan/application/queries"
 	subCommands "subscription-service/internal/subscription/application/commands"
@@ -53,18 +54,21 @@ func newTestAppAdmin(t *testing.T) *testAppAdmin {
 	outboxRepo := outbox.NewOutboxRepository(queries)
 	txStarter := database.NewPoolTxStarter(pool)
 
+	redisClient := testutil.SetupRedis(t)
+	redisCache := redis.NewRedisCache(redisClient)
+
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	outboxAdapterPlan := planInfra.NewOutboxAdapter(outboxRepo)
 	outboxAdapterSub := subInfra.NewOutboxAdapter(outboxRepo)
 
 	// Plan handlers
-	createHandler := commands.NewCreatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
-	updateHandler := commands.NewUpdatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
-	deactivateHandler := commands.NewDeactivatePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
+	createHandler := commands.NewCreatePlanHandler(planRepo, outboxAdapterPlan, txStarter, redisCache, discardLogger)
+	updateHandler := commands.NewUpdatePlanHandler(planRepo, outboxAdapterPlan, txStarter, redisCache, discardLogger)
+	deactivateHandler := commands.NewDeactivatePlanHandler(planRepo, outboxAdapterPlan, txStarter, redisCache, discardLogger)
 	getHandler := planQueries.NewGetPlanHandler(planRepo, discardLogger)
-	listHandler := planQueries.NewListPlansHandler(planRepo, discardLogger)
+	listHandler := planQueries.NewListPlansHandler(planRepo, redisCache, discardLogger)
 	getByTitleHandler := planQueries.NewGetPlanByTitleHandler(planRepo, discardLogger)
-	restoreHandler := commands.NewRestorePlanHandler(planRepo, outboxAdapterPlan, txStarter, discardLogger)
+	restoreHandler := commands.NewRestorePlanHandler(planRepo, outboxAdapterPlan, txStarter, redisCache, discardLogger)
 
 	planHTTP := planInterfaces.NewHTTPHandler(
 		createHandler,
@@ -85,17 +89,19 @@ func newTestAppAdmin(t *testing.T) *testAppAdmin {
 		subRepo,
 		outboxAdapterSub,
 		txStarter,
+		redisCache,
 		discardLogger,
 	)
 	adminGetHandler := subQueries.NewAdminGetSubscriptionHandler(
 		planReader,
+		redisCache,
 		subRepo,
 		discardLogger,
 	)
-	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(subRepo, discardLogger)
-	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReader, subRepo, discardLogger, outboxAdapterSub, txStarter)
-	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(subRepo, outboxAdapterSub, txStarter, discardLogger)
-	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(subRepo, outboxAdapterSub, txStarter, discardLogger)
+	adminListHandler := subQueries.NewAdminListSubscriptionsHandler(subRepo, redisCache, discardLogger)
+	adminUpdateHandler := subCommands.NewAdminUpdateSubscriptionHandler(planReader, subRepo, discardLogger, outboxAdapterSub, txStarter, redisCache)
+	adminCancelHandler := subCommands.NewAdminCancelSubscriptionHandler(subRepo, outboxAdapterSub, txStarter, redisCache, discardLogger)
+	adminExtendHandler := subCommands.NewAdminExtendSubscriptionHandler(subRepo, outboxAdapterSub, txStarter, redisCache, discardLogger)
 
 	// Subscription HTTP handler with all admin handlers
 	subHTTP := subInterfaces.NewHTTPHandler(
@@ -535,7 +541,7 @@ func TestAdminGetSubscription_E2E(t *testing.T) {
 		assert.Equal(t, userID, data["user_id"])
 		assert.Equal(t, float64(planID), data["plan_id"])
 		assert.Equal(t, "active", data["status"])
-		assert.Equal(t, "get plan", data["plan_title"])
+		assert.Equal(t, "Get Plan", data["plan_title"])
 		assert.NotZero(t, data["start_date"])
 		assert.NotZero(t, data["end_date"])
 		assert.Equal(t, float64(10000), data["payment_amount"])

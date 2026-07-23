@@ -2,7 +2,9 @@ package queries
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"subscription-service/internal/common/cache"
 	"subscription-service/internal/plan/application"
 	"subscription-service/internal/plan/domain"
 	"subscription-service/pkg/logger"
@@ -11,12 +13,13 @@ import (
 // ListPlansHandler handles listing plans with optional role filter.
 type ListPlansHandler struct {
 	repo   domain.Repository
+	cache  cache.Cache
 	logger *slog.Logger
 }
 
 // NewListPlansHandler creates a new list plans handler.
-func NewListPlansHandler(repo domain.Repository, logger *slog.Logger) *ListPlansHandler {
-	return &ListPlansHandler{repo: repo, logger: logger}
+func NewListPlansHandler(repo domain.Repository, cache cache.Cache, logger *slog.Logger) *ListPlansHandler {
+	return &ListPlansHandler{repo: repo, cache: cache, logger: logger}
 }
 
 // Handle executes the list plans use case.
@@ -32,8 +35,17 @@ func (h *ListPlansHandler) Handle(ctx context.Context, query ListPlansQuery) ([]
 
 	log.Info("starting list plans use case")
 
+	// try cache
+	key := cache.BuildPlanListKey(query.Role)
+	cached, err := h.cache.Get(ctx, key)
+	if err == nil && cached != "" {
+		var plans []*application.PlanResponse
+		if cErr := json.Unmarshal([]byte(cached), &plans); cErr == nil {
+			return plans, nil
+		}
+	}
+
 	var plans []*domain.Plan
-	var err error
 
 	if len(query.Role) > 0 {
 		log.Debug("filtering plans by role", slog.String("role", query.Role[0]))
@@ -57,6 +69,8 @@ func (h *ListPlansHandler) Handle(ctx context.Context, query ListPlansQuery) ([]
 	for i, p := range plans {
 		resp[i] = application.ToPlanResponse(p)
 	}
+
+	_ = h.cache.Set(ctx, key, resp, cache.TTLPlanList)
 
 	return resp, nil
 }
