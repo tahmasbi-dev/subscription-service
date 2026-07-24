@@ -7,33 +7,34 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	planInterfaces "subscription-service/internal/plan/interfaces"
-	subInterfaces "subscription-service/internal/subscription/interfaces"
 	"subscription-service/pkg/logger"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humafiber"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"go.uber.org/fx"
-
-	"subscription-service/internal/router"
 )
 
 // ServerParams defines dependencies for the server module.
 type ServerParams struct {
 	fx.In
 
-	Lifecycle        fx.Lifecycle
-	Log              *slog.Logger
-	Config           *Config
-	PlanHTTP         *planInterfaces.HTTPHandler
-	SubscriptionHTTP *subInterfaces.HTTPHandler
+	Lifecycle fx.Lifecycle
+	Log       *slog.Logger
+	Config    *Config
+}
+
+type ServerResult struct {
+	fx.Out
+
+	App *fiber.App
+	API huma.API
 }
 
 // ProvideServer creates and manages the HTTP server.
-func ProvideServer(params ServerParams) {
-	// Create logger from config
-
+func ProvideServer(params ServerParams) (ServerResult, error) {
 	app := fiber.New(fiber.Config{
 		ReadTimeout:  params.Config.Server.ReadTimeout,
 		WriteTimeout: params.Config.Server.WriteTimeout,
@@ -63,8 +64,47 @@ func ProvideServer(params ServerParams) {
 	app.Use(logger.RequestLoggerMiddleware(params.Log))
 	app.Use(recover.New())
 
-	// Routes
-	router.Setup(app, params.PlanHTTP, params.SubscriptionHTTP)
+	// Create Huma API
+	config := huma.DefaultConfig("Subscription Service API", "1.0.0")
+	config.DocsPath = "/docs"
+	config.OpenAPIPath = "/openapi.json"
+	// security schemes for the required headers
+	config.OpenAPI.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
+		"UserIDHeader": {
+			Type:        "apiKey",
+			In:          "header",
+			Name:        "X-User-ID",
+			Description: "User ID from API Gateway (e.g., user-123)",
+		},
+		"UserRolesHeader": {
+			Type:        "apiKey",
+			In:          "header",
+			Name:        "X-User-Roles",
+			Description: "Comma-separated roles (e.g., admin,customer)",
+		},
+	}
+	config.OpenAPI.Security = []map[string][]string{
+		{
+			"UserIDHeader":    {},
+			"UserRolesHeader": {},
+		},
+	}
+	config.OpenAPI.Info.Title = "Subscription Service API"
+	config.OpenAPI.Info.Description = "API for managing membership plans and subscriptions. Authentication is handled by the API Gateway, which sets X-User-ID and X-User-Roles headers."
+	config.OpenAPI.Info.Contact = &huma.Contact{
+		Name:  "Support",
+		Email: "support@example.com",
+	}
+	config.Servers = []*huma.Server{
+		{URL: "http://localhost:8080"},
+	}
+
+	api := humafiber.New(app, config)
+
+	// Health check – Fiber route
+	app.Get("/api/health", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{"status": "ok"})
+	})
 
 	params.Lifecycle.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
@@ -78,15 +118,18 @@ func ProvideServer(params ServerParams) {
 		},
 		OnStop: func(ctx context.Context) error {
 			params.Log.Info("shutting down HTTP server")
-			//shutdownCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			//defer cancel()
 			return app.Shutdown()
 		},
 	})
 
+	return ServerResult{
+		App: app,
+		API: api,
+	}, nil
 }
 
-// ServerModule provides the HTTP server.
-var ServerModule = fx.Module("server",
-	fx.Invoke(ProvideServer),
+// ServerModule provides the HTTP server
+var ServerModule = fx.Module(
+	"server",
+	fx.Provide(ProvideServer),
 )

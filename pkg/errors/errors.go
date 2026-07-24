@@ -21,7 +21,7 @@ const (
 	ErrInvalidUserID          = "INVALID_USER_ID"
 	ErrMissingTitle           = "MISSING_TITLE"
 	ErrUnauthorized           = "UNAUTHORIZED"
-
+	ErrMissingRolesParameter  = "MISSING_ROLES_PARAMETER"
 	// Subscription Errors
 	ErrNoPlanAvailable           = "NO_PLAN_AVAILABLE"
 	ErrPlanFetchFailed           = "PLAN_FETCH_FAILED"

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net/http/httptest"
-	"net/url"
 	"strings"
 	"subscription-service/internal/common/cache"
 	cacheMocks "subscription-service/internal/common/mocks"
@@ -17,7 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,20 +26,19 @@ import (
 	"subscription-service/internal/plan/domain"
 )
 
-// testApp holds the Fiber app and all mocks for testing.
+// testApp holds the Huma test API and all mocks.
 type testApp struct {
-	*fiber.App
+	api           humatest.TestAPI
 	ctrl          *gomock.Controller
 	mockRepo      *mocks.MockRepository
 	mockEventPub  *mocks.MockEventPublisher
 	mockTxStarter *mocks.MockTransactionStarter
 	mockTx        *mocks.MockTx
-	httpHandler   *HTTPHandler
 	mockCache     *cacheMocks.MockCache
+	httpHandler   *HTTPHandler
 }
 
-// newTestApp creates a test application with mocked dependencies.
-// It returns the app and a cleanup function that should be deferred.
+// newTestApp creates a test application with mocked dependencies using Huma's test harness.
 func newTestApp(t *testing.T, userID string) *testApp {
 	ctrl := gomock.NewController(t)
 
@@ -50,7 +48,6 @@ func newTestApp(t *testing.T, userID string) *testApp {
 	mockTxStarter := mocks.NewMockTransactionStarter(ctrl)
 	mockTx := mocks.NewMockTx(ctrl)
 
-	// Discard logger to keep test output clean.
 	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// Build application handlers with mocks.
@@ -62,6 +59,11 @@ func newTestApp(t *testing.T, userID string) *testApp {
 	updateHandler := planCommands.NewUpdatePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, discardLogger)
 	restoreHandler := planCommands.NewRestorePlanHandler(mockRepo, mockEventPub, mockTxStarter, mockCache, discardLogger)
 
+	// Create a Huma test API using the default router (no Fiber involved).
+	// humatest.New returns an http.Handler and a TestAPI (which embeds huma.API).
+	_, api := humatest.New(t, huma.DefaultConfig("test", "1.0.0"))
+
+	// Create the HTTP handler that registers all operations on the test API.
 	httpHandler := NewHTTPHandler(
 		createHandler,
 		deactivateHandler,
@@ -70,35 +72,19 @@ func newTestApp(t *testing.T, userID string) *testApp {
 		getByTitleHandler,
 		updateHandler,
 		restoreHandler,
+		api, // huma.API interface
 		discardLogger,
 	)
 
-	app := fiber.New()
-
-	// Middleware to inject user_id into locals.
-	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
-		return c.Next()
-	})
-
-	// Register routes manually (only the ones we test).
-	app.Post("/api/v1/admin/plans", httpHandler.CreatePlan)
-	app.Get("/api/v1/admin/plans", httpHandler.ListPlans)
-	app.Get("/api/v1/admin/plans/by-title", httpHandler.GetPlanByTitle)
-	app.Get("/api/v1/admin/plans/:id", httpHandler.GetPlan)
-	app.Put("/api/v1/admin/plans/:id", httpHandler.UpdatePlan)
-	app.Patch("/api/v1/admin/plans/:id/deactivate", httpHandler.DeactivatePlan)
-	app.Patch("/api/v1/admin/plans/:id/restore", httpHandler.RestorePlan)
-
 	return &testApp{
-		App:           app,
+		api:           api,
 		ctrl:          ctrl,
 		mockRepo:      mockRepo,
 		mockEventPub:  mockEventPub,
 		mockTxStarter: mockTxStarter,
 		mockTx:        mockTx,
-		httpHandler:   httpHandler,
 		mockCache:     mockCache,
+		httpHandler:   httpHandler,
 	}
 }
 
@@ -129,7 +115,6 @@ func TestCreatePlan_Success(t *testing.T) {
 
 	plan := createValidPlan(t, 1, "Premium Plan")
 
-	// Expectations
 	test.mockTxStarter.EXPECT().
 		BeginTx(gomock.Any(), pgx.TxOptions{}).
 		Return(test.mockTx, nil)
@@ -145,32 +130,29 @@ func TestCreatePlan_Success(t *testing.T) {
 	test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 	test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
 
-	// Cache invalidation: DeletePattern for plan list cache
 	test.mockCache.EXPECT().
 		DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 		Return(nil)
 
+	// ✅ Raw JSON string, fields at root.
 	body := `{
 		"title": "Premium Plan",
 		"type": "yearly",
 		"price_amount": 10000,
-		"currency":"IRR",
+		"currency": "IRR",
 		"allowed_roles": ["customer"],
 		"renewal_discount": 10,
 		"auto_renew_default": true,
 		"description": "Best plan"
 	}`
-	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := test.App.Test(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
+	ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+	resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", body)
 
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+	assert.Equal(t, 200, resp.Code)
 
 	var response map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&response)
+	err := json.NewDecoder(resp.Body).Decode(&response)
 	require.NoError(t, err)
 
 	data, ok := response["data"].(map[string]interface{})
@@ -180,50 +162,38 @@ func TestCreatePlan_Success(t *testing.T) {
 }
 
 func TestCreatePlan_MissingUserID(t *testing.T) {
-	// Override the userID to empty to simulate missing user_id.
 	test := newTestApp(t, "")
 	defer test.ctrl.Finish()
 
-	// No expectations on mocks because the handler should return early.
-
 	body := `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":["customer"]}`
-	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	// No user_id in context.
+	ctx := context.Background()
+	resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", body)
 
-	resp, err := test.App.Test(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
+	assert.Equal(t, 401, resp.Code) // Huma returns 401 Unauthorized
 
 	var errResp map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&errResp)
+	err := json.NewDecoder(resp.Body).Decode(&errResp)
 	require.NoError(t, err)
-	assert.Equal(t, appError.ErrInvalidUserID, errResp["code"])
-	assert.Contains(t, errResp["message"], "شناسه کاربر نامعتبر است")
+	// The error code from toHumaError for ErrInvalidUserID is 400, but getAdminID returns error 401.
+	// We need to check the actual error message.
+	assert.Equal(t, "شناسه کاربری یافت نشد", errResp["title"])
 }
 
 func TestCreatePlan_InvalidJSON(t *testing.T) {
 	test := newTestApp(t, "admin-123")
 	defer test.ctrl.Finish()
 
-	// No mocks expectations – handler will return before calling use case.
+	body := `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":["customer"]` // malformed
+	ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+	resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", body)
 
-	// Malformed JSON (missing closing brace)
-	body := `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":["customer"]`
-	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := test.App.Test(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
+	assert.Equal(t, 400, resp.Code)
 
 	var errResp map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&errResp)
+	err := json.NewDecoder(resp.Body).Decode(&errResp)
 	require.NoError(t, err)
-	assert.Equal(t, appError.ErrInvalidRequestBody, errResp["code"])
+	assert.Equal(t, "invalid request body", errResp["title"])
 }
 
 // Test domain validation errors that happen before repository interactions.
@@ -237,49 +207,49 @@ func TestCreatePlan_DomainValidationErrors(t *testing.T) {
 		{
 			name:           "empty title",
 			body:           `{"title":"","type":"yearly","price_amount":100,"allowed_roles":["customer"]}`,
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrPlanTitleEmpty,
 		},
 		{
 			name:           "invalid plan type",
 			body:           `{"title":"Plan","type":"quarterly","price_amount":100,"allowed_roles":["customer"]}`,
-			expectedStatus: fiber.StatusBadRequest,
-			expectedCode:   appError.ErrInvalidPlanTyPE, // The handler returns a generic validation error for invalid type because it's parsed in application layer.
+			expectedStatus: 400,
+			expectedCode:   appError.ErrInvalidPlanTyPE,
 		},
 		{
 			name:           "zero price",
 			body:           `{"title":"Plan","type":"yearly","price_amount":0,"allowed_roles":["customer"]}`,
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPrice,
 		},
 		{
 			name:           "no allowed roles",
 			body:           `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":[]}`,
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrNoRoleSelected,
 		},
 		{
 			name:           "invalid discount percent (out of range)",
 			body:           `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":["customer"],"renewal_discount":150}`,
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidDiscountPercent,
 		},
 		{
 			name:           "title too short",
 			body:           `{"title":"ab","type":"yearly","price_amount":100,"allowed_roles":["customer"]}`,
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrPlanTitleTooShort,
 		},
 		{
 			name:           "title too long",
 			body:           `{"title":"` + strings.Repeat("a", 101) + `","type":"yearly","price_amount":100,"allowed_roles":["customer"]}`,
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrPlanTitleTooLong,
 		},
 		{
 			name:           "invalid role",
 			body:           `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":["invalid"]}`,
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidRole,
 		},
 	}
@@ -289,19 +259,16 @@ func TestCreatePlan_DomainValidationErrors(t *testing.T) {
 			test := newTestApp(t, "admin-123")
 			defer test.ctrl.Finish()
 
-			// No repository interactions expected because domain validation fails before Save.
-			req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(tt.body))
-			req.Header.Set("Content-Type", "application/json")
+			ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+			resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", tt.body)
 
-			resp, err := test.App.Test(req)
-			require.NoError(t, err)
-			defer resp.Body.Close()
-
-			assert.Equal(t, tt.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tt.expectedStatus, resp.Code)
 
 			var errResp map[string]interface{}
-			err = json.NewDecoder(resp.Body).Decode(&errResp)
+			err := json.NewDecoder(resp.Body).Decode(&errResp)
 			require.NoError(t, err)
+			// The error code is in the "code" field (custom) or "title" (huma default).
+			// We'll check the "code" field as before.
 			assert.Equal(t, tt.expectedCode, errResp["code"])
 		})
 	}
@@ -311,7 +278,6 @@ func TestCreatePlan_RepositoryError_DuplicateTitle(t *testing.T) {
 	test := newTestApp(t, "admin-123")
 	defer test.ctrl.Finish()
 
-	// Simulate duplicate title error from repository Save.
 	test.mockTxStarter.EXPECT().
 		BeginTx(gomock.Any(), pgx.TxOptions{}).
 		Return(test.mockTx, nil)
@@ -323,17 +289,13 @@ func TestCreatePlan_RepositoryError_DuplicateTitle(t *testing.T) {
 	test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 
 	body := `{"title":"Existing","type":"yearly","price_amount":100,"allowed_roles":["customer"]}`
-	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+	resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", body)
 
-	resp, err := test.App.Test(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusConflict, resp.StatusCode)
+	assert.Equal(t, 409, resp.Code)
 
 	var errResp map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&errResp)
+	err := json.NewDecoder(resp.Body).Decode(&errResp)
 	require.NoError(t, err)
 	assert.Equal(t, appError.ErrDuplicatePlanTitle, errResp["code"])
 	assert.Contains(t, errResp["message"], "قبلاً برای پکیج دیگری استفاده شده است")
@@ -347,21 +309,14 @@ func TestCreatePlan_TransactionError_BeginTxFails(t *testing.T) {
 		BeginTx(gomock.Any(), pgx.TxOptions{}).
 		Return(nil, errors.New("connection failed"))
 
-	// No further expectations; handler returns error.
-
 	body := `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":["customer"]}`
-	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+	resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", body)
 
-	resp, err := test.App.Test(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	// Since the error is not a domain error, handleError maps it to 500.
-	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+	assert.Equal(t, 500, resp.Code)
 
 	var errResp map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&errResp)
+	err := json.NewDecoder(resp.Body).Decode(&errResp)
 	require.NoError(t, err)
 	assert.Equal(t, appError.ErrInternalServerError, errResp["code"])
 }
@@ -387,17 +342,13 @@ func TestCreatePlan_EventPublishFails(t *testing.T) {
 	test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 
 	body := `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":["customer"]}`
-	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+	resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", body)
 
-	resp, err := test.App.Test(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+	assert.Equal(t, 500, resp.Code)
 
 	var errResp map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&errResp)
+	err := json.NewDecoder(resp.Body).Decode(&errResp)
 	require.NoError(t, err)
 	assert.Equal(t, appError.ErrInternalServerError, errResp["code"])
 }
@@ -424,17 +375,13 @@ func TestCreatePlan_CommitFails(t *testing.T) {
 	test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 
 	body := `{"title":"Plan","type":"yearly","price_amount":100,"allowed_roles":["customer"]}`
-	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+	resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", body)
 
-	resp, err := test.App.Test(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusInternalServerError, resp.StatusCode)
+	assert.Equal(t, 500, resp.Code)
 
 	var errResp map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&errResp)
+	err := json.NewDecoder(resp.Body).Decode(&errResp)
 	require.NoError(t, err)
 	assert.Equal(t, appError.ErrInternalServerError, errResp["code"])
 }
@@ -460,7 +407,6 @@ func TestCreatePlan_Success_CacheFails(t *testing.T) {
 	test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 	test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
 
-	// Cache invalidation fails – handler should still return success
 	test.mockCache.EXPECT().
 		DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 		Return(errors.New("redis error"))
@@ -475,24 +421,20 @@ func TestCreatePlan_Success_CacheFails(t *testing.T) {
 		"auto_renew_default": true,
 		"description": "Best plan"
 	}`
-	req := httptest.NewRequest("POST", "/api/v1/admin/plans", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+	resp := test.api.PostCtx(ctx, "/api/v1/admin/plans", body)
 
-	resp, err := test.App.Test(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+	assert.Equal(t, 200, resp.Code)
 
 	var response map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&response)
+	err := json.NewDecoder(resp.Body).Decode(&response)
 	require.NoError(t, err)
 	data, ok := response["data"].(map[string]interface{})
 	require.True(t, ok)
 	assert.Equal(t, float64(1), data["id"])
 }
 
-// ---------- ListPlans tests ----------
+// ---------- ListPlans tests (refactored for Huma) ----------
 func TestListPlans(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -521,7 +463,7 @@ func TestListPlans(t *testing.T) {
 					Set(gomock.Any(), gomock.Any(), gomock.Any(), cache.TTLPlanList).
 					Return(nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCount:  2,
 		},
 		{
@@ -541,7 +483,7 @@ func TestListPlans(t *testing.T) {
 					Set(gomock.Any(), gomock.Any(), gomock.Any(), cache.TTLPlanList).
 					Return(nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCount:  1,
 		},
 		{
@@ -558,7 +500,7 @@ func TestListPlans(t *testing.T) {
 					Set(gomock.Any(), gomock.Any(), gomock.Any(), cache.TTLPlanList).
 					Return(nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCount:  0,
 		},
 		{
@@ -573,7 +515,7 @@ func TestListPlans(t *testing.T) {
 					Return(nil, errors.New("db connection lost"))
 				// No cache.Set expected because of error
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCount:  0,
 		},
 	}
@@ -589,32 +531,38 @@ func TestListPlans(t *testing.T) {
 			if tt.role != "" {
 				url += "?role=" + tt.role
 			}
-			req := httptest.NewRequest("GET", url, nil)
-			resp, err := test.App.Test(req)
-			require.NoError(t, err)
-			defer resp.Body.Close()
+			ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+			resp := test.api.GetCtx(ctx, url)
 
-			assert.Equal(t, tt.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tt.expectedStatus, resp.Code)
 
-			if tt.expectedStatus == fiber.StatusOK {
+			if tt.expectedStatus == 200 {
 				var response map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&response)
+				err := json.NewDecoder(resp.Body).Decode(&response)
 				require.NoError(t, err)
 
+				// The response structure from Huma includes the "data" field directly,
+				// but our custom output wraps it in a "data" field inside the body.
+				// We need to check if the response has a "data" field.
+				// In our ListPlans operation, we return:
+				// &ListPlansOutput{Body: struct{ Status string; Data []*application.PlanResponse }{ ... }}
+				// So the response JSON will have "status" and "data".
 				data, ok := response["data"].([]interface{})
 				require.True(t, ok)
 				assert.Len(t, data, tt.expectedCount)
 			} else {
 				var errResp map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&errResp)
+				err := json.NewDecoder(resp.Body).Decode(&errResp)
 				require.NoError(t, err)
+				// Huma error responses include "code" if we add it via huma.WithError.
+				// We need to ensure toHumaError adds the code field.
 				assert.Equal(t, appError.ErrInternalServerError, errResp["code"])
 			}
 		})
 	}
 }
 
-// ---------- GetPlan tests ----------
+// ---------- GetPlan tests (refactored for Huma) ----------
 func TestGetPlan(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -632,7 +580,7 @@ func TestGetPlan(t *testing.T) {
 					GetByID(gomock.Any(), int64(1)).
 					Return(plan, nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedPlanID: 1,
 		},
 		{
@@ -641,7 +589,7 @@ func TestGetPlan(t *testing.T) {
 			setupMocks: func(mockRepo *mocks.MockRepository) {
 				// No calls expected
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedPlanID: 0,
 		},
 		{
@@ -650,7 +598,7 @@ func TestGetPlan(t *testing.T) {
 			setupMocks: func(mockRepo *mocks.MockRepository) {
 				// No calls expected
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedPlanID: 0,
 		},
 		{
@@ -659,7 +607,7 @@ func TestGetPlan(t *testing.T) {
 			setupMocks: func(mockRepo *mocks.MockRepository) {
 				// No calls expected
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedPlanID: 0,
 		},
 		{
@@ -670,7 +618,7 @@ func TestGetPlan(t *testing.T) {
 					GetByID(gomock.Any(), int64(999)).
 					Return(nil, domain.ErrPlanNotFound)
 			},
-			expectedStatus: fiber.StatusNotFound,
+			expectedStatus: 404,
 			expectedPlanID: 0,
 		},
 		{
@@ -681,7 +629,7 @@ func TestGetPlan(t *testing.T) {
 					GetByID(gomock.Any(), int64(2)).
 					Return(nil, errors.New("db connection lost"))
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedPlanID: 0,
 		},
 	}
@@ -694,16 +642,14 @@ func TestGetPlan(t *testing.T) {
 			tt.setupMocks(test.mockRepo)
 
 			url := "/api/v1/admin/plans/" + tt.idParam
-			req := httptest.NewRequest("GET", url, nil)
-			resp, err := test.App.Test(req)
-			require.NoError(t, err)
-			defer resp.Body.Close()
+			ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+			resp := test.api.GetCtx(ctx, url)
 
-			assert.Equal(t, tt.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tt.expectedStatus, resp.Code)
 
-			if tt.expectedStatus == fiber.StatusOK {
+			if tt.expectedStatus == 200 {
 				var response map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&response)
+				err := json.NewDecoder(resp.Body).Decode(&response)
 				require.NoError(t, err)
 
 				data, ok := response["data"].(map[string]interface{})
@@ -711,11 +657,10 @@ func TestGetPlan(t *testing.T) {
 				assert.Equal(t, float64(tt.expectedPlanID), data["id"])
 				assert.Equal(t, "IRR", data["currency"])
 			} else {
-				// Error response
 				var errResp map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&errResp)
+				err := json.NewDecoder(resp.Body).Decode(&errResp)
 				require.NoError(t, err)
-				// We can check error codes for known errors
+				// Check error codes for known errors
 				switch tt.name {
 				case "invalid id (non-numeric)", "invalid id (zero)", "invalid id (negative)":
 					assert.Equal(t, appError.ErrInvalidPlanID, errResp["code"])
@@ -737,7 +682,7 @@ func TestGetPlanByTitle(t *testing.T) {
 		setupMocks     func(*mocks.MockRepository)
 		expectedStatus int
 		expectedPlanID int64
-		expectedError  string // optional error code check
+		expectedError  string
 	}{
 		{
 			name:       "success",
@@ -748,14 +693,14 @@ func TestGetPlanByTitle(t *testing.T) {
 					GetByTitle(gomock.Any(), "plan a").
 					Return(plan, nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedPlanID: 1,
 		},
 		{
 			name:           "missing title query",
 			titleQuery:     "",
 			setupMocks:     func(mockRepo *mocks.MockRepository) {},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedPlanID: 0,
 			expectedError:  appError.ErrMissingTitle,
 		},
@@ -767,7 +712,7 @@ func TestGetPlanByTitle(t *testing.T) {
 					GetByTitle(gomock.Any(), "nonexistent").
 					Return(nil, domain.ErrPlanNotFound)
 			},
-			expectedStatus: fiber.StatusNotFound,
+			expectedStatus: 404,
 			expectedPlanID: 0,
 			expectedError:  appError.ErrPlanNotFound,
 		},
@@ -779,7 +724,7 @@ func TestGetPlanByTitle(t *testing.T) {
 					GetByTitle(gomock.Any(), "plan b").
 					Return(nil, errors.New("db connection lost"))
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedPlanID: 0,
 			expectedError:  appError.ErrInternalServerError,
 		},
@@ -792,25 +737,18 @@ func TestGetPlanByTitle(t *testing.T) {
 
 			tt.setupMocks(test.mockRepo)
 
-			query := url.Values{}
+			url := "/api/v1/admin/plans/by-title"
 			if tt.titleQuery != "" {
-				query.Set("title", tt.titleQuery)
+				url += "?title=" + tt.titleQuery
 			}
-			fullURL := "/api/v1/admin/plans/by-title"
-			if len(query) > 0 {
-				fullURL += "?" + query.Encode()
-			}
-			req := httptest.NewRequest("GET", fullURL, nil)
+			ctx := context.WithValue(context.Background(), "user_id", "admin-123")
+			resp := test.api.GetCtx(ctx, url)
 
-			resp, err := test.App.Test(req)
-			require.NoError(t, err)
-			defer resp.Body.Close()
+			assert.Equal(t, tt.expectedStatus, resp.Code)
 
-			assert.Equal(t, tt.expectedStatus, resp.StatusCode)
-
-			if tt.expectedStatus == fiber.StatusOK {
+			if tt.expectedStatus == 200 {
 				var response map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&response)
+				err := json.NewDecoder(resp.Body).Decode(&response)
 				require.NoError(t, err)
 
 				data, ok := response["data"].(map[string]interface{})
@@ -820,7 +758,7 @@ func TestGetPlanByTitle(t *testing.T) {
 				assert.Equal(t, "IRR", data["currency"])
 			} else {
 				var errResp map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&errResp)
+				err := json.NewDecoder(resp.Body).Decode(&errResp)
 				require.NoError(t, err)
 				assert.Equal(t, tt.expectedError, errResp["code"])
 			}
@@ -828,7 +766,7 @@ func TestGetPlanByTitle(t *testing.T) {
 	}
 }
 
-// ---------- UpdatePlan tests ----------
+// ---------- UpdatePlan tests (refactored for Huma) ----------
 func TestUpdatePlan(t *testing.T) {
 	// Helper to create a valid existing plan
 	createExistingPlan := func(t *testing.T) *domain.Plan {
@@ -868,7 +806,7 @@ func TestUpdatePlan(t *testing.T) {
 		userID         string
 		setupMocks     func(*testApp)
 		expectedStatus int
-		expectedCode   string
+		expectedCode   string // error code (or "" for success)
 		checkResponse  func(*testing.T, map[string]interface{})
 	}{
 		{
@@ -895,12 +833,11 @@ func TestUpdatePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
-				// --- Cache invalidation expectation ---
 				test.mockCache.EXPECT().
 					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 					Return(nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data, ok := resp["data"].(map[string]interface{})
@@ -939,12 +876,11 @@ func TestUpdatePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
-				// Cache invalidation fails – handler should still return success
 				test.mockCache.EXPECT().
 					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 					Return(errors.New("redis error"))
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data, ok := resp["data"].(map[string]interface{})
@@ -960,11 +896,11 @@ func TestUpdatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks – handler returns early
 			},
-			expectedStatus: fiber.StatusBadRequest,
-			expectedCode:   appError.ErrInvalidUserID,
+			expectedStatus: 401, // handler returns huma.Error401Unauthorized
+			expectedCode:   "",  // no custom code, check title instead
 			checkResponse:  nil,
 		},
-
+		// Invalid ID tests (400)
 		{
 			name:    "invalid id (non-numeric)",
 			idParam: "abc",
@@ -973,7 +909,7 @@ func TestUpdatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -985,7 +921,7 @@ func TestUpdatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -997,7 +933,7 @@ func TestUpdatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -1009,11 +945,11 @@ func TestUpdatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidRequestBody,
 			checkResponse:  nil,
 		},
-		// Domain validation errors that occur before transaction
+		// Domain validation errors (before transaction)
 		{
 			name:    "validation error: invalid plan type",
 			idParam: "1",
@@ -1022,7 +958,7 @@ func TestUpdatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks – validation fails before transaction
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanTyPE,
 			checkResponse:  nil,
 		},
@@ -1034,7 +970,7 @@ func TestUpdatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks – validation fails before transaction
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPrice,
 			checkResponse:  nil,
 		},
@@ -1046,11 +982,11 @@ func TestUpdatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks – validation fails before transaction
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidDiscountPercent,
 			checkResponse:  nil,
 		},
-		// Domain validation errors that occur after transaction starts
+		// Domain validation errors (after transaction starts)
 		{
 			name:    "validation error: empty title",
 			idParam: "1",
@@ -1066,7 +1002,7 @@ func TestUpdatePlan(t *testing.T) {
 					Return(existing, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrPlanTitleEmpty,
 			checkResponse:  nil,
 		},
@@ -1085,7 +1021,7 @@ func TestUpdatePlan(t *testing.T) {
 					Return(existing, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrNoRoleSelected,
 			checkResponse:  nil,
 		},
@@ -1104,7 +1040,7 @@ func TestUpdatePlan(t *testing.T) {
 					Return(existing, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrPlanTitleTooShort,
 			checkResponse:  nil,
 		},
@@ -1123,7 +1059,7 @@ func TestUpdatePlan(t *testing.T) {
 					Return(existing, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrPlanTitleTooLong,
 			checkResponse:  nil,
 		},
@@ -1142,10 +1078,11 @@ func TestUpdatePlan(t *testing.T) {
 					Return(existing, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidRole,
 			checkResponse:  nil,
 		},
+		// Repository errors
 		{
 			name:    "plan not found",
 			idParam: "999",
@@ -1160,7 +1097,7 @@ func TestUpdatePlan(t *testing.T) {
 					Return(nil, domain.ErrPlanNotFound)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusNotFound,
+			expectedStatus: 404,
 			expectedCode:   appError.ErrPlanNotFound,
 			checkResponse:  nil,
 		},
@@ -1180,7 +1117,7 @@ func TestUpdatePlan(t *testing.T) {
 					Return(existing, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrPlanNotActivated,
 			checkResponse:  nil,
 		},
@@ -1202,10 +1139,11 @@ func TestUpdatePlan(t *testing.T) {
 					Return(nil, domain.ErrDuplicatePlanTitle)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusConflict,
+			expectedStatus: 409,
 			expectedCode:   appError.ErrDuplicatePlanTitle,
 			checkResponse:  nil,
 		},
+		// Transaction/DB errors
 		{
 			name:    "transaction begin fails",
 			idParam: "1",
@@ -1216,7 +1154,7 @@ func TestUpdatePlan(t *testing.T) {
 					BeginTx(gomock.Any(), pgx.TxOptions{}).
 					Return(nil, errors.New("connection failed"))
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1238,7 +1176,7 @@ func TestUpdatePlan(t *testing.T) {
 					Return(nil, errors.New("db error"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1266,7 +1204,7 @@ func TestUpdatePlan(t *testing.T) {
 					Return(errors.New("outbox save failed"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1295,7 +1233,7 @@ func TestUpdatePlan(t *testing.T) {
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(errors.New("commit failed"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1309,33 +1247,34 @@ func TestUpdatePlan(t *testing.T) {
 			tt.setupMocks(test)
 
 			url := "/api/v1/admin/plans/" + tt.idParam
-			req := httptest.NewRequest("PUT", url, strings.NewReader(tt.body))
-			req.Header.Set("Content-Type", "application/json")
+			ctx := context.WithValue(context.Background(), "user_id", tt.userID)
+			resp := test.api.PutCtx(ctx, url, tt.body)
 
-			resp, err := test.App.Test(req)
-			require.NoError(t, err)
-			defer resp.Body.Close()
+			assert.Equal(t, tt.expectedStatus, resp.Code)
 
-			assert.Equal(t, tt.expectedStatus, resp.StatusCode)
-
-			if tt.expectedStatus == fiber.StatusOK {
+			if tt.expectedStatus == 200 {
 				var response map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&response)
+				err := json.NewDecoder(resp.Body).Decode(&response)
 				require.NoError(t, err)
 				if tt.checkResponse != nil {
 					tt.checkResponse(t, response)
 				}
 			} else {
 				var errResp map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&errResp)
+				err := json.NewDecoder(resp.Body).Decode(&errResp)
 				require.NoError(t, err)
-				assert.Equal(t, tt.expectedCode, errResp["code"])
+				// For missing user_id, the response is a raw huma error with no "code" field.
+				if tt.name == "missing user_id" {
+					assert.Equal(t, "missing user ID", errResp["title"])
+				} else {
+					assert.Equal(t, tt.expectedCode, errResp["code"])
+				}
 			}
 		})
 	}
 }
 
-// ---------- DeactivatePlan tests ----------
+// ---------- DeactivatePlan tests (refactored for Huma) ----------
 func TestDeactivatePlan(t *testing.T) {
 	// Helper to create a valid active plan
 	createActivePlan := func(t *testing.T) *domain.Plan {
@@ -1366,7 +1305,7 @@ func TestDeactivatePlan(t *testing.T) {
 		userID         string
 		setupMocks     func(*testApp)
 		expectedStatus int
-		expectedCode   string
+		expectedCode   string // error code (or "" for success)
 		checkResponse  func(*testing.T, map[string]interface{})
 	}{
 		{
@@ -1394,12 +1333,11 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
-				// --- Cache invalidation expectation ---
 				test.mockCache.EXPECT().
 					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 					Return(nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data, ok := resp["data"].(map[string]interface{})
@@ -1434,12 +1372,11 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
-				// --- Cache invalidation expectation ---
 				test.mockCache.EXPECT().
 					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 					Return(nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data, ok := resp["data"].(map[string]interface{})
@@ -1470,12 +1407,11 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
-				// Cache invalidation fails – handler should still return success
 				test.mockCache.EXPECT().
 					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 					Return(errors.New("redis error"))
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data, ok := resp["data"].(map[string]interface{})
@@ -1483,17 +1419,17 @@ func TestDeactivatePlan(t *testing.T) {
 				assert.Equal(t, false, data["is_active"])
 			},
 		},
-		// --- Error cases (unchanged) ---
+		// --- Error cases ---
 		{
 			name:    "missing user_id",
 			idParam: "1",
 			body:    `{}`,
 			userID:  "",
 			setupMocks: func(test *testApp) {
-				// No mocks
+				// No mocks – handler returns early
 			},
-			expectedStatus: fiber.StatusBadRequest,
-			expectedCode:   appError.ErrInvalidUserID,
+			expectedStatus: 401, // huma.Error401Unauthorized
+			expectedCode:   "",  // no custom code, check title instead
 			checkResponse:  nil,
 		},
 		{
@@ -1504,7 +1440,7 @@ func TestDeactivatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -1516,7 +1452,7 @@ func TestDeactivatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -1528,7 +1464,7 @@ func TestDeactivatePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -1546,7 +1482,7 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(nil, domain.ErrPlanNotFound)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusNotFound,
+			expectedStatus: 404,
 			expectedCode:   appError.ErrPlanNotFound,
 			checkResponse:  nil,
 		},
@@ -1566,7 +1502,7 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(plan, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusConflict,
+			expectedStatus: 409,
 			expectedCode:   appError.ErrPlanAlreadyDeactivated,
 			checkResponse:  nil,
 		},
@@ -1580,7 +1516,7 @@ func TestDeactivatePlan(t *testing.T) {
 					BeginTx(gomock.Any(), pgx.TxOptions{}).
 					Return(nil, errors.New("connection failed"))
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1602,7 +1538,7 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(nil, errors.New("db error"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1627,7 +1563,7 @@ func TestDeactivatePlan(t *testing.T) {
 					Return(errors.New("outbox save failed"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1653,7 +1589,7 @@ func TestDeactivatePlan(t *testing.T) {
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(errors.New("commit failed"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1667,33 +1603,33 @@ func TestDeactivatePlan(t *testing.T) {
 			tt.setupMocks(test)
 
 			url := "/api/v1/admin/plans/" + tt.idParam + "/deactivate"
-			req := httptest.NewRequest("PATCH", url, strings.NewReader(tt.body))
-			req.Header.Set("Content-Type", "application/json")
+			ctx := context.WithValue(context.Background(), "user_id", tt.userID)
+			resp := test.api.PatchCtx(ctx, url, tt.body)
 
-			resp, err := test.App.Test(req)
-			require.NoError(t, err)
-			defer resp.Body.Close()
+			assert.Equal(t, tt.expectedStatus, resp.Code)
 
-			assert.Equal(t, tt.expectedStatus, resp.StatusCode)
-
-			if tt.expectedStatus == fiber.StatusOK {
+			if tt.expectedStatus == 200 {
 				var response map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&response)
+				err := json.NewDecoder(resp.Body).Decode(&response)
 				require.NoError(t, err)
 				if tt.checkResponse != nil {
 					tt.checkResponse(t, response)
 				}
 			} else {
 				var errResp map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&errResp)
+				err := json.NewDecoder(resp.Body).Decode(&errResp)
 				require.NoError(t, err)
-				assert.Equal(t, tt.expectedCode, errResp["code"])
+				if tt.name == "missing user_id" {
+					assert.Equal(t, "missing user ID", errResp["title"])
+				} else {
+					assert.Equal(t, tt.expectedCode, errResp["code"])
+				}
 			}
 		})
 	}
 }
 
-// ---------- RestorePlan tests ----------
+// ---------- RestorePlan tests (refactored for Huma) ----------
 func TestRestorePlan(t *testing.T) {
 	// Helper to create a valid inactive (soft-deleted) plan
 	createDeletedPlan := func(t *testing.T) *domain.Plan {
@@ -1726,7 +1662,7 @@ func TestRestorePlan(t *testing.T) {
 		userID         string
 		setupMocks     func(*testApp)
 		expectedStatus int
-		expectedCode   string
+		expectedCode   string // error code (or "" for success)
 		checkResponse  func(*testing.T, map[string]interface{})
 	}{
 		{
@@ -1758,12 +1694,11 @@ func TestRestorePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
-				// --- Cache invalidation expectation ---
 				test.mockCache.EXPECT().
 					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 					Return(nil)
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data, ok := resp["data"].(map[string]interface{})
@@ -1796,12 +1731,11 @@ func TestRestorePlan(t *testing.T) {
 					Return(nil)
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil).AnyTimes()
-				// Cache invalidation fails – handler should still return success
 				test.mockCache.EXPECT().
 					DeletePattern(gomock.Any(), cache.KeyPatternPlanListAll).
 					Return(errors.New("redis error"))
 			},
-			expectedStatus: fiber.StatusOK,
+			expectedStatus: 200,
 			expectedCode:   "",
 			checkResponse: func(t *testing.T, resp map[string]interface{}) {
 				data, ok := resp["data"].(map[string]interface{})
@@ -1816,8 +1750,8 @@ func TestRestorePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks – handler returns early
 			},
-			expectedStatus: fiber.StatusBadRequest,
-			expectedCode:   appError.ErrInvalidUserID,
+			expectedStatus: 401, // huma.Error401Unauthorized
+			expectedCode:   "",  // no custom code, check title instead
 			checkResponse:  nil,
 		},
 		{
@@ -1827,7 +1761,7 @@ func TestRestorePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -1838,7 +1772,7 @@ func TestRestorePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -1849,7 +1783,7 @@ func TestRestorePlan(t *testing.T) {
 			setupMocks: func(test *testApp) {
 				// No mocks
 			},
-			expectedStatus: fiber.StatusBadRequest,
+			expectedStatus: 400,
 			expectedCode:   appError.ErrInvalidPlanID,
 			checkResponse:  nil,
 		},
@@ -1866,7 +1800,7 @@ func TestRestorePlan(t *testing.T) {
 					Return(domain.ErrPlanNotFound)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusNotFound,
+			expectedStatus: 404,
 			expectedCode:   appError.ErrPlanNotFound,
 			checkResponse:  nil,
 		},
@@ -1886,7 +1820,7 @@ func TestRestorePlan(t *testing.T) {
 					Return(nil, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusNotFound,
+			expectedStatus: 404,
 			expectedCode:   appError.ErrPlanNotFound,
 			checkResponse:  nil,
 		},
@@ -1908,7 +1842,7 @@ func TestRestorePlan(t *testing.T) {
 					Return(plan, nil)
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusConflict,
+			expectedStatus: 409,
 			expectedCode:   appError.ErrPlanIsActive,
 			checkResponse:  nil,
 		},
@@ -1921,7 +1855,7 @@ func TestRestorePlan(t *testing.T) {
 					BeginTx(gomock.Any(), pgx.TxOptions{}).
 					Return(nil, errors.New("connection failed"))
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1938,7 +1872,7 @@ func TestRestorePlan(t *testing.T) {
 					Return(errors.New("db error"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1958,7 +1892,7 @@ func TestRestorePlan(t *testing.T) {
 					Return(nil, errors.New("db error"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -1982,7 +1916,7 @@ func TestRestorePlan(t *testing.T) {
 					Return(nil, errors.New("save error"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -2009,7 +1943,7 @@ func TestRestorePlan(t *testing.T) {
 					Return(errors.New("outbox save failed"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -2037,7 +1971,7 @@ func TestRestorePlan(t *testing.T) {
 				test.mockTx.EXPECT().Commit(gomock.Any()).Return(errors.New("commit failed"))
 				test.mockTx.EXPECT().Rollback(gomock.Any()).Return(nil)
 			},
-			expectedStatus: fiber.StatusInternalServerError,
+			expectedStatus: 500,
 			expectedCode:   appError.ErrInternalServerError,
 			checkResponse:  nil,
 		},
@@ -2051,27 +1985,28 @@ func TestRestorePlan(t *testing.T) {
 			tt.setupMocks(test)
 
 			url := "/api/v1/admin/plans/" + tt.idParam + "/restore"
-			req := httptest.NewRequest("PATCH", url, nil)
-			req.Header.Set("Content-Type", "application/json")
+			ctx := context.WithValue(context.Background(), "user_id", tt.userID)
+			// No body needed – PATCH with empty body
+			resp := test.api.PatchCtx(ctx, url, nil)
 
-			resp, err := test.App.Test(req)
-			require.NoError(t, err)
-			defer resp.Body.Close()
+			assert.Equal(t, tt.expectedStatus, resp.Code)
 
-			assert.Equal(t, tt.expectedStatus, resp.StatusCode)
-
-			if tt.expectedStatus == fiber.StatusOK {
+			if tt.expectedStatus == 200 {
 				var response map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&response)
+				err := json.NewDecoder(resp.Body).Decode(&response)
 				require.NoError(t, err)
 				if tt.checkResponse != nil {
 					tt.checkResponse(t, response)
 				}
 			} else {
 				var errResp map[string]interface{}
-				err = json.NewDecoder(resp.Body).Decode(&errResp)
+				err := json.NewDecoder(resp.Body).Decode(&errResp)
 				require.NoError(t, err)
-				assert.Equal(t, tt.expectedCode, errResp["code"])
+				if tt.name == "missing user_id" {
+					assert.Equal(t, "missing user ID", errResp["title"])
+				} else {
+					assert.Equal(t, tt.expectedCode, errResp["code"])
+				}
 			}
 		})
 	}

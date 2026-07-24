@@ -6,18 +6,18 @@ import (
 )
 
 type PlanResponse struct {
-	ID               int64    `json:"id"`
-	Title            string   `json:"title"`
-	Type             string   `json:"type"`
-	PriceAmount      int64    `json:"price_amount"`
-	Currency         string   `json:"currency"`
-	AllowedRoles     []string `json:"allowed_roles"`
-	RenewalDiscount  int      `json:"renewal_discount"`
-	AutoRenewDefault bool     `json:"auto_renew_default"`
-	Description      string   `json:"description"`
-	IsActive         bool     `json:"is_active"`
-	CreatedAt        string   `json:"created_at"`
-	UpdatedAt        string   `json:"updated_at"`
+	ID               int64    `json:"id" example:"1"`
+	Title            string   `json:"title" example:"Premium Plan"`
+	Type             string   `json:"type" example:"yearly"`
+	PriceAmount      int64    `json:"price_amount" example:"120000"`
+	Currency         string   `json:"currency" example:"IRR"`
+	AllowedRoles     []string `json:"allowed_roles" example:"customer,seller_real"`
+	RenewalDiscount  int      `json:"renewal_discount" example:"20"`
+	AutoRenewDefault bool     `json:"auto_renew_default" example:"true"`
+	Description      string   `json:"description" example:"Best plan with full access"`
+	IsActive         bool     `json:"is_active" example:"true"`
+	CreatedAt        string   `json:"created_at" example:"2024-01-01T00:00:00Z"`
+	UpdatedAt        string   `json:"updated_at" example:"2024-01-01T00:00:00Z"`
 }
 
 // ToPlanResponse converts a domain Plan to the API response DTO.

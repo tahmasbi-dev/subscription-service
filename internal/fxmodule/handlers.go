@@ -44,6 +44,7 @@ type HandlersResult struct {
 
 // ProvideHandlers creates all HTTP handlers.
 func ProvideHandlers(params HandlersParams) HandlersResult {
+
 	// plan handlers
 	createPlanHandler := planCommands.NewCreatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Cache, params.Log)
 	updatePlanHandler := planCommands.NewUpdatePlanHandler(params.PlanRepo, params.PlanOutbox, params.PoolTxStarter, params.Cache, params.Log)
@@ -148,6 +149,7 @@ func ProvideHandlers(params HandlersParams) HandlersResult {
 		adminUpdateHandler,
 		adminCancelHandler,
 		adminExtendHandler,
+		params.Log,
 	)
 
 	return HandlersResult{

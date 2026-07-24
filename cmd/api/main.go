@@ -10,18 +10,6 @@ import (
 	"subscription-service/internal/fxmodule"
 )
 
-// @title           Subscription Service API
-// @version         1.0
-// @description     API for managing membership plans and subscriptions.
-// @description     Authentication is handled by the API Gateway, which sets X-User-ID and X-User-Roles headers.
-// @termsOfService  https://example.com/terms
-
-// @contact.name   Support
-// @contact.email  support@example.com
-
-// @host      localhost:8080
-// @BasePath  /api/v1
-// @schemes   http https
 func main() {
 	if err := godotenv.Load(); err != nil {
 		log.Println("No .env file found, using system environment variables")

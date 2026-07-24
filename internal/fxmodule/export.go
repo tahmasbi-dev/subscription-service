@@ -1,6 +1,8 @@
 package fxmodule
 
-import "go.uber.org/fx"
+import (
+	"go.uber.org/fx"
+)
 
 // AllModules exports all modules for easy importing.
 var AllModules = fx.Options(
@@ -17,4 +19,5 @@ var AllModules = fx.Options(
 	PaymentModule,
 	CronModule,
 	CacheModule,
+	RoutesModule,
 )

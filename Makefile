@@ -17,4 +17,8 @@ swag:
 
 run:
 	go run .\cmd\api\main.go
+
+air:
+	air
+
 #migrate create -ext sql -dir migrations -seq <migration_name>
