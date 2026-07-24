@@ -31,17 +31,24 @@ func RunCancelPending(lc fx.Lifecycle, handler *commands.CancelPendingSubscripti
 	})
 }
 
+// RunExpirationNotifications
 func RunExpirationNotifications(lc fx.Lifecycle, handler *commands.ExpirationNotificationHandler, logger *slog.Logger) {
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			go func() {
-				// Calculate next 09:00 AM
 				now := time.Now()
 				next := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, now.Location())
 				if now.After(next) {
 					next = next.Add(24 * time.Hour)
 				}
-				time.Sleep(next.Sub(now))
+				// Wait until next 09:00 with interruptible timer
+				timer := time.NewTimer(next.Sub(now))
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					return
+				}
 
 				ticker := time.NewTicker(24 * time.Hour)
 				defer ticker.Stop()
@@ -61,14 +68,20 @@ func RunExpirationNotifications(lc fx.Lifecycle, handler *commands.ExpirationNot
 	})
 }
 
+// RunAutoRenew – similar pattern
 func RunAutoRenew(lc fx.Lifecycle, handler *commands.AutoRenewHandler, logger *slog.Logger) {
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			go func() {
-				// Wait until next midnight
 				now := time.Now()
 				nextMidnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
-				time.Sleep(nextMidnight.Sub(now))
+				timer := time.NewTimer(nextMidnight.Sub(now))
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					return
+				}
 
 				ticker := time.NewTicker(24 * time.Hour)
 				defer ticker.Stop()

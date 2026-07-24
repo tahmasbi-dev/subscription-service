@@ -24,19 +24,13 @@ func ProvideMessageBroker(writer *kafka.Writer) eventbus.MessageBroker {
 	return eventbus.NewKafkaBroker(writer)
 }
 
-func RegisterKafkaTopics(
-	lc fx.Lifecycle,
-	cfg *Config,
-	logger *slog.Logger,
-) {
+func RegisterKafkaTopics(lc fx.Lifecycle, cfg *Config, logger *slog.Logger) {
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			logger.Info("ensuring kafka topics")
-
-			if err := infraKafka.EnsureTopics(ctx, cfg.Kafka.Brokers[0]); err != nil {
+			if err := infraKafka.EnsureTopics(ctx, cfg.Kafka.Brokers); err != nil {
 				return err
 			}
-
 			logger.Info("kafka topics ready")
 			return nil
 		},

@@ -73,7 +73,7 @@ func toHumaError(err error) error {
 	case errors.Is(err, domain.ErrInvalidPlanID):
 		return httpx.NewErrorResponse(http.StatusBadRequest, appError.ErrInvalidPlanID, "شناسه پکیج نامعتبر است")
 	case errors.Is(err, domain.ErrInvalidPlanType):
-		return httpx.NewErrorResponse(http.StatusBadRequest, appError.ErrInvalidPlanTyPE, "نوع پکیج نامعتبر است")
+		return httpx.NewErrorResponse(http.StatusBadRequest, appError.ErrInvalidPlanType, "نوع پکیج نامعتبر است")
 	case errors.Is(err, domain.ErrInvalidInput):
 		return httpx.NewErrorResponse(http.StatusBadRequest, appError.ErrInvalidInput, "ورودی نامعتبر است")
 	case errors.Is(err, domain.ErrPlanNotActivated):

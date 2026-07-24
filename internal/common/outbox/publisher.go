@@ -57,6 +57,22 @@ func (p *Publisher) Start(ctx context.Context) {
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
 
+	// Start cleanup goroutine (every 24h)
+	cleanupTicker := time.NewTicker(24 * time.Hour)
+	defer cleanupTicker.Stop()
+	go func() {
+		for {
+			select {
+			case <-cleanupTicker.C:
+				p.cleanup(ctx)
+			case <-p.stopCh:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
 	p.logger.Info("outbox publisher started", "worker_id", p.workerID)
 
 	for {

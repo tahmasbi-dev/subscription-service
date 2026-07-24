@@ -2,13 +2,11 @@
 INSERT INTO subscription (
     id, user_id, plan_id, status, start_date, end_date,
     auto_renew_enabled, renewal_count, last_renewal_date,
-    payment_amount,payment_transaction_id , discount_applied, cancelled_at,
+    payment_amount, payment_transaction_id, discount_applied, cancelled_at,
     created_at, created_by, updated_at, updated_by,
     deleted_at, deleted_by
 ) VALUES (
-             COALESCE($1, uuid_generate_v4()),  -- if ID is NULL/invalid, generate new UUID
-             $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-             $13, $14, $15, $16, $17, $18,$19
+             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
          ) ON CONFLICT (id) DO UPDATE SET
     user_id = EXCLUDED.user_id,
     plan_id = EXCLUDED.plan_id,

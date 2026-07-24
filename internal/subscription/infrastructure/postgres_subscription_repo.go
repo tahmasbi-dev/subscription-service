@@ -45,7 +45,7 @@ func (s *SubscriptionRepo) Save(ctx context.Context, tx pgx.Tx, sub *domain.Subs
 	}
 
 	params := postgres.UpsertSubscriptionParams{
-		Column1:              id,
+		ID:                   id,
 		UserID:               sub.UserID,
 		PlanID:               sub.PlanID,
 		Status:               sub.Status.String(),
@@ -75,7 +75,8 @@ func (s *SubscriptionRepo) Save(ctx context.Context, tx pgx.Tx, sub *domain.Subs
 	if err != nil {
 		return nil, err
 	}
-	domainSub.SetID(dbSub.ID.String())
+	
+	//domainSub.SetID(dbSub.ID.String())
 
 	// Repopulate events
 	for _, event := range events {

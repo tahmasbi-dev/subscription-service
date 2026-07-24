@@ -3,7 +3,7 @@ package errors
 const (
 	// Plan Management Errors
 	ErrInvalidPlanID          = "INVALID_PLAN_ID"
-	ErrInvalidPlanTyPE        = "INVALID_PLAN_TYPE"
+	ErrInvalidPlanType        = "INVALID_PLAN_TYPE"
 	ErrPlanTitleEmpty         = "PLAN_TITLE_EMPTY"
 	ErrPlanTitleTooShort      = "PLAN_TITLE_TOO_SHORT"
 	ErrPlanTitleTooLong       = "PLAN_TITLE_TOO_LONG"

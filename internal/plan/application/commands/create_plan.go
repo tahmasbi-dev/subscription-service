@@ -63,6 +63,15 @@ func (h *CreatePlanHandler) Handle(ctx context.Context, cmd CreatePlanCommand) (
 
 	cmd.Title = strings.TrimSpace(cmd.Title)
 
+	// Check duplicate title
+	exists, err := h.repo.ExistsByTitle(ctx, cmd.Title)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, domain.ErrDuplicatePlanTitle
+	}
+
 	// validate and build aggregate
 	planType, err := domain.ParsePlanType(cmd.Type)
 	if err != nil {

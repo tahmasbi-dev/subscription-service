@@ -1,6 +1,9 @@
 package cache
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 const (
 	// TTLs in seconds
@@ -39,6 +42,9 @@ func BuildAdminListKey(userID, status string, planID int64, page, limit int) str
 
 // BuildPlanListKey builds a key for plan list with roles.
 func BuildPlanListKey(roles []string) string {
-	// Simple join, but could be more robust
-	return KeyPrefixPlanList + fmt.Sprintf("%v", roles)
+	// sort roles to ensure deterministic key
+	sorted := make([]string, len(roles))
+	copy(sorted, roles)
+	sort.Strings(sorted)
+	return KeyPrefixPlanList + fmt.Sprintf("%v", sorted)
 }

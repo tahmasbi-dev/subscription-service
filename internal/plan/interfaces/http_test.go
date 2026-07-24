@@ -214,7 +214,7 @@ func TestCreatePlan_DomainValidationErrors(t *testing.T) {
 			name:           "invalid plan type",
 			body:           `{"title":"Plan","type":"quarterly","price_amount":100,"allowed_roles":["customer"]}`,
 			expectedStatus: 400,
-			expectedCode:   appError.ErrInvalidPlanTyPE,
+			expectedCode:   appError.ErrInvalidPlanType,
 		},
 		{
 			name:           "zero price",
@@ -959,7 +959,7 @@ func TestUpdatePlan(t *testing.T) {
 				// No mocks – validation fails before transaction
 			},
 			expectedStatus: 400,
-			expectedCode:   appError.ErrInvalidPlanTyPE,
+			expectedCode:   appError.ErrInvalidPlanType,
 			checkResponse:  nil,
 		},
 		{

@@ -1,24 +1,24 @@
-# Database migrations
-MIGRATE_CMD := migrate -path migrations -database "postgres://subuser:subpassword@localhost:5432/sub_db?sslmode=disable"
-migrate-up:
-	$(MIGRATE_CMD) up
+.PHONY: build up down logs migrate
 
-migrate-down:
-	$(MIGRATE_CMD) down
+# Build the Docker image
+build:
+	docker compose -f docker-compose.prod.yml build
 
-migrate-status:
-	$(MIGRATE_CMD) status
+# Start the stack (detached)
+up:
+	docker compose -f docker-compose.prod.yml up -d
 
-migrate-create:
-	$(MIGRATE_CMD) create $(NAME) sql
+# Stop the stack
+down:
+	docker compose -f docker-compose.prod.yml down
 
-swag:
-	swag init -g cmd/api/main.go
+# View logs
+logs:
+	docker compose -f docker-compose.prod.yml logs -f
 
-run:
-	go run .\cmd\api\main.go
+# Run migrations manually (if needed)
+migrate:
+	docker compose -f docker-compose.prod.yml run --rm migration
 
-air:
-	air
-
-#migrate create -ext sql -dir migrations -seq <migration_name>
+# Full deploy: build + up
+deploy: build up

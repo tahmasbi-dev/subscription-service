@@ -93,6 +93,16 @@ func (h *UpdatePlanHandler) Handle(ctx context.Context, cmd UpdatePlanCommand) (
 		return nil, domain.ErrPlanNotFound
 	}
 
+	if existing.Title != cmd.Title {
+		exists, Eerr := h.repo.ExistsByTitle(ctx, cmd.Title)
+		if Eerr != nil {
+			return nil, Eerr
+		}
+		if exists {
+			return nil, domain.ErrDuplicatePlanTitle
+		}
+	}
+
 	// 4. Apply domain updates
 	if err = existing.Update(
 		cmd.Title,
@@ -134,7 +144,7 @@ func (h *UpdatePlanHandler) Handle(ctx context.Context, cmd UpdatePlanCommand) (
 	}
 
 	application.InvalidatePlanCache(ctx, h.cache)
-	
+
 	log.Info("plan updated successfully", slog.Int64("plan_id", updated.ID))
 
 	resp := application.ToPlanResponse(updated)

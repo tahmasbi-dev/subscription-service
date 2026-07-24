@@ -13,7 +13,8 @@ import (
 // Config holds all application configuration.
 type Config struct {
 	Environment struct {
-		Development bool
+		Development   bool
+		SkipMigration bool
 	}
 	Server struct {
 		Port         string
@@ -50,12 +51,28 @@ type Config struct {
 	}
 }
 
+func (c *Config) Validate() error {
+	if c.Database.URL == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+	if !c.Environment.Development {
+		if c.Payment.BaseURL == "" {
+			return errors.New("PAYMENT_BASE_URL is required in production")
+		}
+		if c.Payment.Secret == "" {
+			return errors.New("PAYMENT_SECRET is required in production")
+		}
+	}
+	return nil
+}
+
 // LoadConfig loads configuration from environment variables.
 func LoadConfig() (*Config, error) {
 	cfg := &Config{}
 
 	// Environment
-	cfg.Environment.Development = getEnvBool("ENVIRONMENT_DEVELOPMENT", false)
+	cfg.Environment.Development = getEnvBool("ENVIRONMENT_DEVELOPMENT", true)
+	cfg.Environment.SkipMigration = getEnvBool("SKIP_MIGRATIONS", true)
 	// Server
 	cfg.Server.Port = getEnv("SERVER_PORT", "8080")
 	cfg.Server.ReadTimeout = getEnvDuration("SERVER_READ_TIMEOUT", 5*time.Second)
@@ -91,6 +108,11 @@ func LoadConfig() (*Config, error) {
 	cfg.Redis.Addr = getEnv("REDIS_ADDR", "localhost:6379")
 	cfg.Redis.Password = getEnv("REDIS_PASSWORD", "")
 	cfg.Redis.DB = getEnvInt("REDIS_DB", 0)
+
+	err := cfg.Validate()
+	if err != nil {
+		return nil, err
+	}
 
 	return cfg, nil
 }

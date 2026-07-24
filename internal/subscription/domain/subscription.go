@@ -3,6 +3,8 @@ package domain
 import (
 	"fmt"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Subscription is the aggregate root for user subscriptions.
@@ -33,9 +35,9 @@ func NewSubscription(userID string, planID int64, autoRenewEnabled bool) (*Subsc
 	if planID <= 0 {
 		return nil, ErrInvalidPlanID
 	}
-
 	now := time.Now()
 	return &Subscription{
+		ID:               uuid.New().String(), // generate here
 		UserID:           userID,
 		PlanID:           planID,
 		Status:           StatusPending,

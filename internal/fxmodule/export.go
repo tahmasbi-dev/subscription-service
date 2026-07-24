@@ -20,4 +20,5 @@ var AllModules = fx.Options(
 	CronModule,
 	CacheModule,
 	RoutesModule,
+	MigrationModule,
 )
